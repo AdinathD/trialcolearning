@@ -62,6 +62,7 @@ class Exam(Base):
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     classroom_id = Column(Integer, ForeignKey("classrooms.id"), nullable=True)
     scheduled_at = Column(DateTime, nullable=True)
+    due_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships
@@ -113,10 +114,16 @@ class ExamAttempt(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     started_at = Column(DateTime, default=datetime.datetime.utcnow)
     submitted_at = Column(DateTime, nullable=True)
-    status = Column(String(255), default="InProgress")  # InProgress, Completed
+    status = Column(String(255), default="InProgress")  # InProgress, Completed, Evaluated
     score = Column(Float, nullable=True)
     evaluation_report = Column(JSON, nullable=True)  # breakdown of score, suggestions
     feedback = Column(Text, nullable=True)
+    submission_notes = Column(Text, nullable=True)
+    attachment_filename = Column(String(255), nullable=True)
+    attachment_path = Column(String(255), nullable=True)
+    topic_mastery = Column(JSON, nullable=True)  # { topic_name: { earned, total, percentage, mastery_level, key_gaps: [...] } }
+    concept_understanding_pct = Column(Float, nullable=True)  # percentage-based measure of concept understanding
+    diagnostic_feedback = Column(JSON, nullable=True)  # targeted feedback, recommendations, learning gaps
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships

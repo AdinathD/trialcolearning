@@ -6,10 +6,13 @@ from typing import List, Optional
 from app.database.session import get_db
 from app.models.models import Exam, Question, ExamAttempt, AnswerSubmission, User, Leaderboard
 from app.schemas.schemas import ExamCreate, ExamOut, ExamGenerateRequest, ExamSubmitRequest, ExamAttemptOut
-from app.ai.llm import generate_exam_ai, evaluate_subjective_answer_ai
+from app.ai.llm import generate_exam_ai, evaluate_subjective_answer_ai, analyze_submission_mastery_ai
 from app.utils.code_evaluator import execute_code_safely, get_mock_test_cases
 from app.api import deps
 from app.api.ws import manager
+import os
+from fastapi import UploadFile, File, Form
+from app.core.config import settings
 
 router = APIRouter(prefix="/exams", tags=["exams"])
 
@@ -41,7 +44,8 @@ def generate_exam(
             duration=req.duration,
             max_marks=0.0,  # calculated later
             created_by_id=current_user.id,
-            status="Active"
+            status="Active",
+            due_date=req.due_date
         )
         db.add(db_exam)
         db.commit()
@@ -100,6 +104,7 @@ def create_exam(
         shuffle_options=exam_in.shuffle_options,
         status=exam_in.status,
         scheduled_at=exam_in.scheduled_at,
+        due_date=exam_in.due_date,
         created_by_id=current_user.id
     )
     db.add(db_exam)
@@ -195,6 +200,133 @@ def start_exam_attempt(
     db.refresh(db_attempt)
     return db_attempt
 
+@router.get("/attempts/{attempt_id}", response_model=ExamAttemptOut)
+def get_exam_attempt(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user)
+):
+    attempt = db.query(ExamAttempt).filter(ExamAttempt.id == attempt_id).first()
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Attempt not found")
+    
+    # Students can only view their own attempts; Teachers/Admins can view all
+    if current_user.role == "Student" and attempt.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this attempt")
+    return attempt
+
+@router.post("/attempts/{attempt_id}/upload-submission", response_model=ExamAttemptOut)
+async def upload_submission_file(
+    attempt_id: int,
+    file: UploadFile = File(...),
+    notes: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user)
+):
+    """
+    Student Phase: Upload submission document (PDF/DOCX/TXT) for an assessment attempt.
+    """
+    attempt = db.query(ExamAttempt).filter(
+        ExamAttempt.id == attempt_id,
+        ExamAttempt.user_id == current_user.id
+    ).first()
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Attempt not found")
+        
+    file_ext = file.filename.split(".")[-1].lower()
+    if file_ext not in ["pdf", "docx", "txt"]:
+        raise HTTPException(status_code=400, detail="Invalid format. Supported: PDF, DOCX, TXT")
+        
+    safe_name = f"sub_{attempt_id}_{file.filename}"
+    file_path = os.path.join(settings.UPLOAD_DIR, safe_name)
+    with open(file_path, "wb") as buffer:
+        content = await file.read()
+        buffer.write(content)
+        
+    attempt.attachment_filename = file.filename
+    attempt.attachment_path = file_path
+    if notes:
+        attempt.submission_notes = notes
+    db.commit()
+    db.refresh(attempt)
+    return attempt
+
+@router.post("/attempts/{attempt_id}/evaluate", response_model=ExamAttemptOut)
+def evaluate_submission_faculty(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(deps.get_current_teacher)
+):
+    """
+    Faculty Phase & AI Evaluation Engine: Trigger automated evaluation agent
+    to quantify topic mastery, compute concept understanding %, and produce diagnostic feedback.
+    """
+    attempt = db.query(ExamAttempt).filter(ExamAttempt.id == attempt_id).first()
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Attempt not found")
+    
+    exam = db.query(Exam).filter(Exam.id == attempt.exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Associated exam not found")
+        
+    questions = {q.id: q for q in exam.questions}
+    answers = db.query(AnswerSubmission).filter(AnswerSubmission.attempt_id == attempt.id).all()
+    ans_map = {a.question_id: a for a in answers}
+    
+    submission_items = []
+    total_score = 0.0
+    for q_id, q in questions.items():
+        user_ans = ans_map.get(q_id)
+        score_earned = user_ans.score if (user_ans and user_ans.score is not None) else 0.0
+        is_corr = user_ans.is_correct if (user_ans and user_ans.is_correct is not None) else False
+        submitted_txt = user_ans.submitted_answer if user_ans else ""
+        
+        # If not yet scored and subjective/theory, evaluate now
+        if user_ans and user_ans.score is None and q.type == "Theory":
+            eval_res = evaluate_subjective_answer_ai(q.text, q.correct_answer, submitted_txt)
+            is_corr = eval_res.get("is_correct", False)
+            score_earned = q.marks * eval_res.get("score", 0.0)
+            user_ans.score = score_earned
+            user_ans.is_correct = is_corr
+            user_ans.ai_feedback = eval_res.get("feedback", "")
+            db.commit()
+
+        total_score += score_earned
+        submission_items.append({
+            "question_id": q_id,
+            "topic": q.topic,
+            "marks": q.marks,
+            "score_earned": score_earned,
+            "is_correct": is_corr,
+            "submitted_answer": submitted_txt,
+            "bloom_level": q.bloom_level,
+            "feedback": user_ans.ai_feedback if user_ans else None
+        })
+        
+    # Run evaluation agent
+    ai_analysis = analyze_submission_mastery_ai(
+        subject=exam.subject,
+        exam_title=exam.title,
+        submission_data=submission_items,
+        overall_score=total_score,
+        max_marks=exam.max_marks
+    )
+    
+    attempt.score = total_score
+    attempt.concept_understanding_pct = ai_analysis.get("concept_understanding_pct", 0.0)
+    attempt.topic_mastery = ai_analysis.get("topic_mastery", {})
+    attempt.diagnostic_feedback = {
+        "summary_verdict": ai_analysis.get("summary_verdict", ""),
+        "learning_gaps": ai_analysis.get("learning_gaps", []),
+        "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
+    }
+    attempt.feedback = ai_analysis.get("targeted_feedback", "Automated evaluation completed by faculty agent.")
+    attempt.status = "Completed"
+    
+    db.commit()
+    db.refresh(attempt)
+    return attempt
+
 @router.post("/attempts/{attempt_id}/submit", response_model=ExamAttemptOut)
 def submit_exam_attempt(
     attempt_id: int,
@@ -284,24 +416,49 @@ def submit_exam_attempt(
             "feedback": ai_feedback
         }
 
-    # Finalize attempt score
+    # Finalize attempt score & submission notes
     attempt.submitted_at = datetime.datetime.utcnow()
     attempt.status = "Completed"
     attempt.score = max(0.0, total_score)  # avoid negative overall exam score
+    if submission.submission_notes:
+        attempt.submission_notes = submission.submission_notes
     attempt.evaluation_report = {
         "total_marks": exam.max_marks,
         "score_obtained": attempt.score,
         "breakdown": evaluation_breakdown
     }
     
-    # Simple general feedback
-    pct = (attempt.score / exam.max_marks) * 100.0 if exam.max_marks > 0 else 0
-    if pct >= 80:
-        attempt.feedback = "Excellent! You displayed strong conceptual capability and coding precision."
-    elif pct >= 50:
-        attempt.feedback = "Good job. Some areas require revision, especially syntax or core semantics."
-    else:
-        attempt.feedback = "Needs improvement. Review the explanations and retry the topics."
+    # Run Automated AI Evaluation Engine: topic mastery & concept understanding analysis
+    submission_items = []
+    for q_id, q in questions.items():
+        ev = evaluation_breakdown.get(str(q_id), {})
+        submission_items.append({
+            "question_id": q_id,
+            "topic": q.topic,
+            "marks": q.marks,
+            "score_earned": ev.get("score", 0.0),
+            "is_correct": ev.get("is_correct", False),
+            "submitted_answer": answers_map.get(q_id, ""),
+            "bloom_level": q.bloom_level,
+            "feedback": ev.get("feedback")
+        })
+
+    ai_analysis = analyze_submission_mastery_ai(
+        subject=exam.subject,
+        exam_title=exam.title,
+        submission_data=submission_items,
+        overall_score=attempt.score,
+        max_marks=exam.max_marks
+    )
+
+    attempt.concept_understanding_pct = ai_analysis.get("concept_understanding_pct", 0.0)
+    attempt.topic_mastery = ai_analysis.get("topic_mastery", {})
+    attempt.diagnostic_feedback = {
+        "summary_verdict": ai_analysis.get("summary_verdict", ""),
+        "learning_gaps": ai_analysis.get("learning_gaps", []),
+        "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
+    }
+    attempt.feedback = ai_analysis.get("targeted_feedback", "Evaluation complete.")
         
     db.commit()
     db.refresh(attempt)

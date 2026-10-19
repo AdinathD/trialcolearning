@@ -91,6 +91,7 @@ class ExamBase(BaseModel):
     status: str = "Draft"  # Draft, Scheduled, Active, Completed, Archived
     classroom_id: Optional[int] = None
     scheduled_at: Optional[datetime] = None
+    due_date: Optional[datetime] = None
 
 class ExamCreate(ExamBase):
     questions: Optional[List[QuestionCreate]] = None
@@ -113,6 +114,7 @@ class ExamGenerateRequest(BaseModel):
     bloom_level: str = "Understand"  # Remember, Understand, Apply, Analyze, Evaluate, Create
     duration: int = 30
     language: str = "English"
+    due_date: Optional[datetime] = None
 
 # --- EXAM ATTEMPT & SUBMISSION SCHEMAS ---
 class AnswerSubmissionCreate(BaseModel):
@@ -121,6 +123,7 @@ class AnswerSubmissionCreate(BaseModel):
 
 class ExamSubmitRequest(BaseModel):
     answers: List[AnswerSubmissionCreate]
+    submission_notes: Optional[str] = None
 
 class AnswerSubmissionOut(BaseModel):
     id: int
@@ -144,6 +147,12 @@ class ExamAttemptOut(BaseModel):
     score: Optional[float]
     evaluation_report: Optional[Dict[str, Any]] = None
     feedback: Optional[str] = None
+    submission_notes: Optional[str] = None
+    attachment_filename: Optional[str] = None
+    attachment_path: Optional[str] = None
+    topic_mastery: Optional[Dict[str, Any]] = None
+    concept_understanding_pct: Optional[float] = None
+    diagnostic_feedback: Optional[Dict[str, Any]] = None
     answers: List[AnswerSubmissionOut] = []
 
     class Config:

@@ -46,11 +46,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Startup Seeding
+# Startup Seeding and Schema Self-Healing
 @app.on_event("startup")
 def seed_database():
     db = next(get_db())
     try:
+        # Check and apply missing columns automatically (handles MySQL / Postgres / SQLite)
+        from sqlalchemy import text, inspect
+        inspector = inspect(engine)
+        
+        # 1. Check exams table columns
+        exam_cols = [c["name"] for c in inspector.get_columns("exams")]
+        if "due_date" not in exam_cols:
+            db.execute(text("ALTER TABLE exams ADD COLUMN due_date DATETIME NULL"))
+            db.commit()
+
+        # 2. Check exam_attempts table columns
+        attempt_cols = [c["name"] for c in inspector.get_columns("exam_attempts")]
+        col_definitions = {
+            "submission_notes": "TEXT NULL",
+            "attachment_filename": "VARCHAR(255) NULL",
+            "attachment_path": "VARCHAR(255) NULL",
+            "topic_mastery": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+            "concept_understanding_pct": "FLOAT NULL",
+            "diagnostic_feedback": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+        }
+        for col, col_type in col_definitions.items():
+            if col not in attempt_cols:
+                db.execute(text(f"ALTER TABLE exam_attempts ADD COLUMN {col} {col_type}"))
+                db.commit()
+
         # Check if database is empty
         user_count = db.query(User).count()
         if user_count == 0:

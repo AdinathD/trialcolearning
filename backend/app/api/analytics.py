@@ -93,15 +93,55 @@ def get_student_analytics(
     total_xp = sum(item.xp_points for item in leaderboard)
     badges = list(set([badge for item in leaderboard if item.badges for badge in item.badges]))
 
+    # Student submission records with feedback, attachments, and concept understanding %
+    my_submissions = []
+    concept_pcts = []
+    latest_diagnostic_feedback = None
+    all_learning_gaps = []
+
+    for att in sorted(attempts, key=lambda x: x.submitted_at or x.started_at, reverse=True):
+        exam = db.query(Exam).filter(Exam.id == att.exam_id).first()
+        if att.concept_understanding_pct is not None:
+            concept_pcts.append(att.concept_understanding_pct)
+        if att.diagnostic_feedback and not latest_diagnostic_feedback:
+            latest_diagnostic_feedback = att.diagnostic_feedback
+        if att.diagnostic_feedback and "learning_gaps" in att.diagnostic_feedback:
+            all_learning_gaps.extend(att.diagnostic_feedback["learning_gaps"])
+
+        my_submissions.append({
+            "attempt_id": att.id,
+            "exam_id": att.exam_id,
+            "exam_title": exam.title if exam else "Unknown Exam",
+            "subject": exam.subject if exam else "General",
+            "topic": exam.topic if exam else "General",
+            "score": att.score,
+            "max_marks": exam.max_marks if exam else 100.0,
+            "percentage": round((att.score / exam.max_marks * 100) if exam and exam.max_marks > 0 else 0.0, 1),
+            "concept_understanding_pct": att.concept_understanding_pct,
+            "topic_mastery": att.topic_mastery,
+            "feedback": att.feedback,
+            "diagnostic_feedback": att.diagnostic_feedback,
+            "attachment_filename": att.attachment_filename,
+            "submission_notes": att.submission_notes,
+            "status": att.status,
+            "submitted_at": att.submitted_at.strftime("%Y-%m-%d %H:%M") if att.submitted_at else "Pending"
+        })
+
+    avg_concept_understanding = round(sum(concept_pcts) / len(concept_pcts), 1) if concept_pcts else round(avg_score, 1)
+
     return {
         "total_attempts": total_attempts,
         "average_score": round(avg_score, 2),
+        "concept_understanding_pct": avg_concept_understanding,
         "total_xp": total_xp,
         "badges": badges,
         "topic_performance": topic_performance,
         "score_history": score_history,
         "weak_topics": weak_topics,
-        "recommendations": recommendations
+        "recommendations": recommendations,
+        "my_submissions": my_submissions,
+        "diagnostic_feedback": latest_diagnostic_feedback,
+        "learning_gaps": all_learning_gaps
     }
 
 @router.get("/teacher", response_model=Dict[str, Any])
@@ -110,8 +150,15 @@ def get_teacher_analytics(
     current_user: User = Depends(deps.get_current_teacher)
 ):
     """
-    Computes analytics for exams created by the teacher.
+    Computes analytics for exams created by the teacher:
+    - Submission completeness
+    - Missed / overdue assessments
+    - Aggregated quality metrics
+    - Topic mastery and concept understanding breakdown
     """
+    import datetime as dt
+    now = dt.datetime.utcnow()
+    
     exams = db.query(Exam).filter(Exam.created_by_id == current_user.id).all()
     exam_ids = [e.id for e in exams]
     
@@ -121,19 +168,83 @@ def get_teacher_analytics(
             "total_exams": 0,
             "total_student_attempts": 0,
             "average_class_score": 0.0,
-            "exams_breakdown": []
+            "average_concept_understanding_pct": 0.0,
+            "overdue_count": 0,
+            "exams_breakdown": [],
+            "class_topic_mastery": [],
+            "submissions_roster": [],
+            "overdue_alerts": []
         }
         
-    attempts = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids), ExamAttempt.status == "Completed").all()
-    total_attempts = len(attempts)
-    avg_score = sum(a.score for a in attempts) / total_attempts if total_attempts > 0 else 0.0
-    
+    attempts = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids)).all()
+    completed_attempts = [a for a in attempts if a.status in ["Completed", "Evaluated"]]
+    total_completed = len(completed_attempts)
+    avg_score = sum(a.score for a in completed_attempts if a.score is not None) / total_completed if total_completed > 0 else 0.0
+
+    # Aggregate Concept Understanding %
+    concept_pcts = [a.concept_understanding_pct for a in completed_attempts if a.concept_understanding_pct is not None]
+    avg_concept_pct = round(sum(concept_pcts) / len(concept_pcts), 1) if concept_pcts else round((avg_score / 100.0 * 100), 1)
+
+    # Class-wide topic mastery breakdown
+    topic_aggregates: Dict[str, Dict[str, float]] = {}
+    for a in completed_attempts:
+        if a.topic_mastery:
+            for top_name, top_val in a.topic_mastery.items():
+                if top_name not in topic_aggregates:
+                    topic_aggregates[top_name] = {"earned": 0.0, "total": 0.0, "student_count": 0}
+                topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
+                topic_aggregates[top_name]["total"] += top_val.get("total_score", 0.0)
+                topic_aggregates[top_name]["student_count"] += 1
+
+    class_topic_mastery = []
+    for top_name, stat in topic_aggregates.items():
+        pct = round((stat["earned"] / stat["total"] * 100.0) if stat["total"] > 0 else 0.0, 1)
+        class_topic_mastery.append({
+            "topic": top_name,
+            "percentage": pct,
+            "mastery_level": "Mastered" if pct >= 80 else "Developing" if pct >= 50 else "Critical Gap",
+            "samples": stat["student_count"]
+        })
+
+    # Submissions roster & completeness per exam
     exams_breakdown = []
+    overdue_alerts = []
+    submissions_roster = []
+
     for exam in exams:
-        exam_attempts = [a for a in attempts if a.exam_id == exam.id]
-        ex_attempts_count = len(exam_attempts)
-        ex_avg = sum(a.score for a in exam_attempts) / ex_attempts_count if ex_attempts_count > 0 else 0.0
+        ex_attempts = [a for a in attempts if a.exam_id == exam.id]
+        comp_attempts = [a for a in ex_attempts if a.status in ["Completed", "Evaluated"]]
+        ex_attempts_count = len(comp_attempts)
+        ex_avg = sum(a.score for a in comp_attempts if a.score is not None) / ex_attempts_count if ex_attempts_count > 0 else 0.0
+
+        # Check enrolled students in classroom if assigned
+        enrolled_students = []
+        if exam.classroom:
+            enrolled_students = exam.classroom.students
+        elif not exam.classroom_id:
+            # All registered students can be considered potential cohort
+            enrolled_students = db.query(User).filter(User.role == "Student").all()
+
+        submitted_user_ids = {a.user_id for a in comp_attempts}
+        missed_students = [s for s in enrolled_students if s.id not in submitted_user_ids]
         
+        is_overdue = False
+        if exam.due_date and exam.due_date < now:
+            is_overdue = True
+            for student in missed_students:
+                overdue_alerts.append({
+                    "exam_id": exam.id,
+                    "exam_title": exam.title,
+                    "subject": exam.subject,
+                    "student_id": student.id,
+                    "student_name": student.full_name,
+                    "student_email": student.email,
+                    "due_date": exam.due_date.strftime("%Y-%m-%d %H:%M") if exam.due_date else None,
+                    "severity": "High"
+                })
+
+        completeness_pct = round((len(submitted_user_ids) / len(enrolled_students) * 100.0) if enrolled_students else (100.0 if ex_attempts_count > 0 else 0.0), 1)
+
         exams_breakdown.append({
             "exam_id": exam.id,
             "title": exam.title,
@@ -141,14 +252,48 @@ def get_teacher_analytics(
             "topic": exam.topic,
             "max_marks": exam.max_marks,
             "attempts_count": ex_attempts_count,
+            "enrolled_count": len(enrolled_students),
+            "completeness_pct": completeness_pct,
+            "missed_count": len(missed_students),
+            "due_date": exam.due_date.strftime("%Y-%m-%d %H:%M") if exam.due_date else None,
+            "is_overdue": is_overdue,
             "average_score": round(ex_avg, 2)
+        })
+
+    # Detailed Submissions Roster with 1-click re-evaluation & student profile diagnostics
+    for att in attempts:
+        student = db.query(User).filter(User.id == att.user_id).first()
+        exam_ref = db.query(Exam).filter(Exam.id == att.exam_id).first()
+        submissions_roster.append({
+            "attempt_id": att.id,
+            "exam_id": att.exam_id,
+            "exam_title": exam_ref.title if exam_ref else "Unknown",
+            "subject": exam_ref.subject if exam_ref else "N/A",
+            "topic": exam_ref.topic if exam_ref else "N/A",
+            "student_id": att.user_id,
+            "student_name": student.full_name if student else "Student",
+            "student_email": student.email if student else "",
+            "score": att.score,
+            "max_marks": exam_ref.max_marks if exam_ref else 100.0,
+            "concept_understanding_pct": att.concept_understanding_pct,
+            "topic_mastery": att.topic_mastery,
+            "diagnostic_feedback": att.diagnostic_feedback,
+            "attachment_filename": att.attachment_filename,
+            "submission_notes": att.submission_notes,
+            "status": att.status,
+            "submitted_at": att.submitted_at.strftime("%Y-%m-%d %H:%M") if att.submitted_at else "In Progress"
         })
 
     return {
         "total_exams": total_exams,
-        "total_student_attempts": total_attempts,
+        "total_student_attempts": total_completed,
         "average_class_score": round(avg_score, 2),
-        "exams_breakdown": exams_breakdown
+        "average_concept_understanding_pct": avg_concept_pct,
+        "overdue_count": len(overdue_alerts),
+        "exams_breakdown": exams_breakdown,
+        "class_topic_mastery": class_topic_mastery,
+        "submissions_roster": sorted(submissions_roster, key=lambda x: x["submitted_at"], reverse=True),
+        "overdue_alerts": overdue_alerts
     }
 
 @router.get("/leaderboard", response_model=List[Dict[str, Any]])

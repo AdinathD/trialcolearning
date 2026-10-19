@@ -144,6 +144,144 @@ def evaluate_subjective_answer_ai(question_text: str, model_answer: str, student
     }
 
 
+class TopicMasteryItem(BaseModel):
+    earned_score: float = Field(default=0.0)
+    total_score: float = Field(default=0.0)
+    percentage: float = Field(default=0.0)
+    mastery_level: str = Field(default="Developing", description="Mastered, Developing, or Critical Gap")
+    missing_concepts: List[str] = Field(default_factory=list)
+    strengths: List[str] = Field(default_factory=list)
+
+class LearningGapItem(BaseModel):
+    topic: str
+    severity: str = Field(description="High, Medium, or Low")
+    gap_summary: str
+    remediation_action: str
+
+class MasteryAnalysisResult(BaseModel):
+    concept_understanding_pct: float = Field(description="Overall conceptual understanding percentage from 0 to 100")
+    topic_mastery: Dict[str, TopicMasteryItem] = Field(description="Dictionary mapping each topic name to its mastery item")
+    learning_gaps: List[LearningGapItem] = Field(default_factory=list)
+    targeted_feedback: str = Field(description="Actionable diagnostic guidance for academic growth")
+    summary_verdict: str = Field(description="Concise summary assessment statement")
+
+
+def analyze_submission_mastery_ai(
+    subject: str,
+    exam_title: str,
+    submission_data: List[Dict[str, Any]],
+    overall_score: float,
+    max_marks: float
+) -> Dict[str, Any]:
+    """
+    Automated Evaluation Agent: Analyzes individual student submissions to quantify
+    topic mastery and compute a percentage-based measure of concept understanding per subject/topic,
+    detecting learning gaps and generating targeted diagnostic feedback.
+    """
+    prompt = (
+        f"You are an expert AI Academic Evaluation Agent in {subject}.\n"
+        f"Analyze this student's exam submission for '{exam_title}'.\n"
+        f"Overall Score: {overall_score}/{max_marks}.\n"
+        f"Submission Details:\n{json.dumps(submission_data, indent=2)}\n\n"
+        "Quantify topic mastery and compute a percentage-based measure of concept understanding (0-100%). "
+        "Highlight learning gaps with severity (High/Medium/Low) and continuous improvement actions. "
+        "Return ONLY valid JSON matching the schema."
+    )
+
+    if settings.GEMINI_API_KEY:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=settings.GEMINI_API_KEY)
+            response = client.models.generate_content(
+                model='gemini-2.0-flash',
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=MasteryAnalysisResult,
+                    temperature=0.2,
+                )
+            )
+            parsed = json.loads(response.text)
+            if "concept_understanding_pct" in parsed and "topic_mastery" in parsed:
+                return parsed
+        except Exception as e:
+            logger.error(f"Gemini mastery analysis failed: {e}")
+
+    # Robust deterministic fallback calculation
+    topic_map: Dict[str, Dict[str, float]] = {}
+    for item in submission_data:
+        t = item.get("topic", "General Concept")
+        if t not in topic_map:
+            topic_map[t] = {"earned": 0.0, "total": 0.0, "correct_count": 0, "count": 0}
+        q_score = float(item.get("score_earned", 0.0))
+        q_max = float(item.get("marks", 1.0))
+        topic_map[t]["earned"] += q_score
+        topic_map[t]["total"] += q_max
+        topic_map[t]["count"] += 1
+        if item.get("is_correct", False):
+            topic_map[t]["correct_count"] += 1
+
+    topic_mastery = {}
+    learning_gaps = []
+    total_pct_sum = 0.0
+
+    for t_name, stat in topic_map.items():
+        pct = round((stat["earned"] / stat["total"] * 100.0) if stat["total"] > 0 else 0.0, 1)
+        total_pct_sum += pct
+        if pct >= 80.0:
+            level = "Mastered"
+            missing = []
+            strengths = ["Strong foundational recall and accurate problem formulation"]
+        elif pct >= 50.0:
+            level = "Developing"
+            missing = ["Edge-case handling", "Core theoretical subtleties"]
+            strengths = ["Basic definitions and structure understood"]
+            learning_gaps.append({
+                "topic": t_name,
+                "severity": "Medium",
+                "gap_summary": f"Incomplete grasp of intermediate {t_name} concepts ({pct}% mastery).",
+                "remediation_action": f"Review {t_name} lecture notes and complete targeted drill exercises."
+            })
+        else:
+            level = "Critical Gap"
+            missing = ["Fundamental definitions", "System mechanics", "Analytical application"]
+            strengths = ["Initial attempt made"]
+            learning_gaps.append({
+                "topic": t_name,
+                "severity": "High",
+                "gap_summary": f"Critical deficiency detected in {t_name} ({pct}% mastery).",
+                "remediation_action": f"Schedule faculty office hours or guided diagnostic review for {t_name}."
+            })
+
+        topic_mastery[t_name] = {
+            "earned_score": round(stat["earned"], 2),
+            "total_score": round(stat["total"], 2),
+            "percentage": pct,
+            "mastery_level": level,
+            "missing_concepts": missing,
+            "strengths": strengths
+        }
+
+    overall_concept_pct = round(total_pct_sum / len(topic_map) if topic_map else (overall_score / max_marks * 100 if max_marks > 0 else 0.0), 1)
+
+    if overall_concept_pct >= 80:
+        feedback = f"Superb conceptual understanding across {subject}. Continue practicing higher Bloom-level synthesis problems."
+    elif overall_concept_pct >= 55:
+        feedback = f"Solid foundation in {subject}, but several key concepts in {', '.join([g['topic'] for g in learning_gaps]) or 'the curriculum'} require focused remediation."
+    else:
+        feedback = f"Substantial conceptual gaps identified in {subject}. Immediate review of missed topics and structured retakes are advised."
+
+    return {
+        "concept_understanding_pct": overall_concept_pct,
+        "topic_mastery": topic_mastery,
+        "learning_gaps": learning_gaps,
+        "targeted_feedback": feedback,
+        "summary_verdict": f"{overall_concept_pct}% Concept Comprehension ({'Proficient' if overall_concept_pct >= 80 else 'Developing' if overall_concept_pct >= 50 else 'Needs Attention'})"
+    }
+
+
 def generate_study_plan_ai(performance_data: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Generates a personalized study plan based on past exam performance.
