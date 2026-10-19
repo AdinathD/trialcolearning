@@ -4,7 +4,16 @@ from sqlalchemy import func
 from typing import Dict, Any, List
 
 from app.database.session import get_db
-from app.models.models import Exam, ExamAttempt, Question, AnswerSubmission, User, Leaderboard
+from app.models.models import (
+    Assignment,
+    AssignmentSubmission,
+    Exam,
+    ExamAttempt,
+    Question,
+    AnswerSubmission,
+    User,
+    Leaderboard,
+)
 from app.api import deps
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -23,8 +32,11 @@ def get_student_analytics(
         ExamAttempt.status.in_(["Submitted", "Completed", "Evaluated"])
     ).all()
     total_attempts = len(attempts)
+    assignment_submissions = db.query(AssignmentSubmission).filter(
+        AssignmentSubmission.student_id == current_user.id
+    ).all()
     
-    if total_attempts == 0:
+    if total_attempts == 0 and not assignment_submissions:
         return {
             "total_attempts": 0,
             "average_score": 0.0,
@@ -132,6 +144,32 @@ def get_student_analytics(
             "submitted_at": att.submitted_at.strftime("%Y-%m-%d %H:%M") if att.submitted_at else "Pending"
         })
 
+    assignment_records = []
+    for submission in sorted(assignment_submissions, key=lambda item: item.submitted_at, reverse=True):
+        assignment = submission.assignment
+        if submission.concept_understanding_pct is not None:
+            concept_pcts.append(submission.concept_understanding_pct)
+        if submission.diagnostic_feedback and not latest_diagnostic_feedback:
+            latest_diagnostic_feedback = submission.diagnostic_feedback
+        if submission.diagnostic_feedback and "learning_gaps" in submission.diagnostic_feedback:
+            all_learning_gaps.extend(submission.diagnostic_feedback["learning_gaps"])
+        assignment_records.append({
+            "submission_id": submission.id,
+            "assignment_id": submission.assignment_id,
+            "assignment_title": assignment.title,
+            "subject": assignment.subject,
+            "topic": assignment.topic,
+            "score": submission.score,
+            "max_marks": assignment.max_marks,
+            "percentage": round((submission.score / assignment.max_marks * 100) if submission.score is not None and assignment.max_marks > 0 else 0.0, 1),
+            "concept_understanding_pct": submission.concept_understanding_pct,
+            "feedback": submission.feedback,
+            "topic_mastery": submission.topic_mastery,
+            "diagnostic_feedback": submission.diagnostic_feedback,
+            "status": submission.status,
+            "submitted_at": submission.submitted_at.strftime("%Y-%m-%d %H:%M"),
+        })
+
     avg_concept_understanding = round(sum(concept_pcts) / len(concept_pcts), 1) if concept_pcts else round(avg_score, 1)
 
     return {
@@ -145,6 +183,8 @@ def get_student_analytics(
         "weak_topics": weak_topics,
         "recommendations": recommendations,
         "my_submissions": my_submissions,
+        "assignment_submissions": assignment_records,
+        "total_assignment_submissions": len(assignment_submissions),
         "diagnostic_feedback": latest_diagnostic_feedback,
         "learning_gaps": all_learning_gaps
     }
@@ -166,22 +206,31 @@ def get_teacher_analytics(
     
     exams = db.query(Exam).filter(Exam.created_by_id == current_user.id).all()
     exam_ids = [e.id for e in exams]
+    assignments = db.query(Assignment).filter(Assignment.created_by_id == current_user.id).all()
+    assignment_ids = [assignment.id for assignment in assignments]
     
     total_exams = len(exams)
-    if total_exams == 0:
+    total_assignments = len(assignments)
+    if total_exams == 0 and total_assignments == 0:
         return {
             "total_exams": 0,
+            "total_assignments": 0,
             "total_student_attempts": 0,
+            "total_assignment_submissions": 0,
             "average_class_score": 0.0,
             "average_concept_understanding_pct": 0.0,
             "overdue_count": 0,
             "exams_breakdown": [],
+            "assignments_breakdown": [],
             "class_topic_mastery": [],
             "submissions_roster": [],
             "overdue_alerts": []
         }
         
     attempts = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids)).all()
+    assignment_submissions = db.query(AssignmentSubmission).filter(
+        AssignmentSubmission.assignment_id.in_(assignment_ids)
+    ).all() if assignment_ids else []
     submitted_attempts = [a for a in attempts if a.status in ["Submitted", "Completed", "Evaluated"]]
     completed_attempts = [a for a in attempts if a.status in ["Completed", "Evaluated"]]
     total_completed = len(completed_attempts)
@@ -190,13 +239,27 @@ def get_teacher_analytics(
 
     # Aggregate Concept Understanding %
     concept_pcts = [a.concept_understanding_pct for a in completed_attempts if a.concept_understanding_pct is not None]
-    avg_concept_pct = round(sum(concept_pcts) / len(concept_pcts), 1) if concept_pcts else round((avg_score / 100.0 * 100), 1)
+    assignment_concept_pcts = [
+        submission.concept_understanding_pct
+        for submission in assignment_submissions
+        if submission.concept_understanding_pct is not None
+    ]
+    all_concept_pcts = concept_pcts + assignment_concept_pcts
+    avg_concept_pct = round(sum(all_concept_pcts) / len(all_concept_pcts), 1) if all_concept_pcts else round(avg_score, 1)
 
     # Class-wide topic mastery breakdown
     topic_aggregates: Dict[str, Dict[str, float]] = {}
     for a in completed_attempts:
         if a.topic_mastery:
             for top_name, top_val in a.topic_mastery.items():
+                if top_name not in topic_aggregates:
+                    topic_aggregates[top_name] = {"earned": 0.0, "total": 0.0, "student_count": 0}
+                topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
+                topic_aggregates[top_name]["total"] += top_val.get("total_score", 0.0)
+                topic_aggregates[top_name]["student_count"] += 1
+    for submission in assignment_submissions:
+        if submission.topic_mastery:
+            for top_name, top_val in submission.topic_mastery.items():
                 if top_name not in topic_aggregates:
                     topic_aggregates[top_name] = {"earned": 0.0, "total": 0.0, "student_count": 0}
                 topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
@@ -215,6 +278,7 @@ def get_teacher_analytics(
 
     # Submissions roster & completeness per exam
     exams_breakdown = []
+    assignments_breakdown = []
     overdue_alerts = []
     submissions_roster = []
 
@@ -272,6 +336,70 @@ def get_teacher_analytics(
             "pending_evaluation_count": len(submitted_exam_attempts) - len(comp_attempts)
         })
 
+    for assignment in assignments:
+        assignment_subs = [
+            submission for submission in assignment_submissions
+            if submission.assignment_id == assignment.id
+        ]
+        enrolled_students = (
+            assignment.classroom.students
+            if assignment.classroom
+            else db.query(User).filter(User.role == "Student").all()
+        )
+        submitted_user_ids = {submission.student_id for submission in assignment_subs}
+        missed_students = [student for student in enrolled_students if student.id not in submitted_user_ids]
+        is_overdue = bool(assignment.due_date and assignment.due_date < now)
+        if is_overdue:
+            for student in missed_students:
+                overdue_alerts.append({
+                    "assessment_type": "Assignment",
+                    "assignment_id": assignment.id,
+                    "exam_title": assignment.title,
+                    "subject": assignment.subject,
+                    "student_id": student.id,
+                    "student_name": student.full_name,
+                    "student_email": student.email,
+                    "due_date": assignment.due_date.strftime("%Y-%m-%d %H:%M"),
+                    "severity": "High",
+                })
+        scored = [submission for submission in assignment_subs if submission.score is not None]
+        average_score = sum(submission.score for submission in scored) / len(scored) if scored else 0.0
+        assignments_breakdown.append({
+            "assignment_id": assignment.id,
+            "title": assignment.title,
+            "subject": assignment.subject,
+            "topic": assignment.topic,
+            "max_marks": assignment.max_marks,
+            "submissions_count": len(assignment_subs),
+            "enrolled_count": len(enrolled_students),
+            "completeness_pct": round((len(submitted_user_ids) / len(enrolled_students) * 100) if enrolled_students else (100.0 if assignment_subs else 0.0), 1),
+            "missed_count": len(missed_students),
+            "due_date": assignment.due_date.strftime("%Y-%m-%d %H:%M") if assignment.due_date else None,
+            "is_overdue": is_overdue,
+            "average_score": round(average_score, 2),
+        })
+        for submission in assignment_subs:
+            student = submission.student
+            submissions_roster.append({
+                "submission_type": "Assignment",
+                "submission_id": submission.id,
+                "assignment_id": assignment.id,
+                "exam_title": assignment.title,
+                "subject": assignment.subject,
+                "topic": assignment.topic,
+                "student_id": submission.student_id,
+                "student_name": student.full_name if student else "Student",
+                "student_email": student.email if student else "",
+                "score": submission.score,
+                "max_marks": assignment.max_marks,
+                "concept_understanding_pct": submission.concept_understanding_pct,
+                "topic_mastery": submission.topic_mastery,
+                "diagnostic_feedback": submission.diagnostic_feedback,
+                "submission_notes": None,
+                "status": submission.status,
+                "submitted_at": submission.submitted_at.strftime("%Y-%m-%d %H:%M"),
+            })
+
     # Detailed Submissions Roster with 1-click re-evaluation & student profile diagnostics
     for att in attempts:
         student = db.query(User).filter(User.id == att.user_id).first()
@@ -298,11 +426,14 @@ def get_teacher_analytics(
 
     return {
         "total_exams": total_exams,
+        "total_assignments": total_assignments,
         "total_student_attempts": len(submitted_attempts),
+        "total_assignment_submissions": len(assignment_submissions),
         "average_class_score": round(avg_score, 2),
         "average_concept_understanding_pct": avg_concept_pct,
         "overdue_count": len(overdue_alerts),
         "exams_breakdown": exams_breakdown,
+        "assignments_breakdown": assignments_breakdown,
         "class_topic_mastery": class_topic_mastery,
         "submissions_roster": sorted(submissions_roster, key=lambda x: x["submitted_at"], reverse=True),
         "overdue_alerts": overdue_alerts
