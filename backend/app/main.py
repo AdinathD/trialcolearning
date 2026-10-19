@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.database.session import engine, Base, get_db
 from app.models.models import User
 from app.core import security
-from app.api import auth, exams, analytics, rag, subscriptions, study_plans, classrooms, ws
+from app.api import auth, exams, analytics, assignments, rag, subscriptions, study_plans, classrooms, ws
 
 # Initialize database tables
 Base.metadata.create_all(bind=engine)
@@ -128,6 +128,7 @@ def read_root():
 # Include API Routers
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(exams.router, prefix=settings.API_V1_STR)
+app.include_router(assignments.router, prefix=settings.API_V1_STR)
 app.include_router(analytics.router, prefix=settings.API_V1_STR)
 app.include_router(rag.router, prefix=settings.API_V1_STR)
 app.include_router(subscriptions.router, prefix=settings.API_V1_STR)

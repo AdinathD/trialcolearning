@@ -116,6 +116,53 @@ class ExamGenerateRequest(BaseModel):
     language: str = "English"
     due_date: Optional[datetime] = None
 
+# --- MANUAL ASSIGNMENT SCHEMAS ---
+class AssignmentCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    instructions: str = Field(min_length=1)
+    subject: str = Field(min_length=1, max_length=255)
+    topic: str = Field(min_length=1, max_length=255)
+    reference_answer: Optional[str] = None
+    max_marks: float = Field(default=100.0, gt=0)
+    status: str = "Published"
+    classroom_id: Optional[int] = None
+    due_date: Optional[datetime] = None
+
+class AssignmentOut(BaseModel):
+    id: int
+    title: str
+    instructions: str
+    subject: str
+    topic: str
+    max_marks: float
+    status: str
+    created_by_id: int
+    classroom_id: Optional[int] = None
+    due_date: Optional[datetime] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class AssignmentSubmissionCreate(BaseModel):
+    answer_text: str = Field(min_length=1)
+
+class AssignmentSubmissionOut(BaseModel):
+    id: int
+    assignment_id: int
+    student_id: int
+    answer_text: str
+    submitted_at: datetime
+    status: str
+    score: Optional[float] = None
+    concept_understanding_pct: Optional[float] = None
+    feedback: Optional[str] = None
+    topic_mastery: Optional[Dict[str, Any]] = None
+    diagnostic_feedback: Optional[Dict[str, Any]] = None
+
+    class Config:
+        from_attributes = True
+
 # --- EXAM ATTEMPT & SUBMISSION SCHEMAS ---
 class AnswerSubmissionCreate(BaseModel):
     question_id: int

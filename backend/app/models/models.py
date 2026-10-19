@@ -36,6 +36,8 @@ class User(Base):
 
     # Relationships
     exams_created = relationship("Exam", back_populates="creator")
+    assignments_created = relationship("Assignment", back_populates="creator")
+    assignment_submissions = relationship("AssignmentSubmission", back_populates="student")
     attempts = relationship("ExamAttempt", back_populates="user")
     uploaded_files = relationship("UploadedFile", back_populates="owner")
     leaderboard_entries = relationship("Leaderboard", back_populates="user")
@@ -71,6 +73,30 @@ class Exam(Base):
     attempts = relationship("ExamAttempt", back_populates="exam", cascade="all, delete-orphan")
     classroom = relationship("Classroom", back_populates="exams")
 
+class Assignment(Base):
+    __tablename__ = "assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    instructions = Column(Text, nullable=False)
+    subject = Column(String(255), index=True, nullable=False)
+    topic = Column(String(255), index=True, nullable=False)
+    reference_answer = Column(Text, nullable=True)
+    max_marks = Column(Float, nullable=False, default=100.0)
+    status = Column(String(50), nullable=False, default="Published")
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    classroom_id = Column(Integer, ForeignKey("classrooms.id"), nullable=True)
+    due_date = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    creator = relationship("User", back_populates="assignments_created")
+    classroom = relationship("Classroom", back_populates="assignments")
+    submissions = relationship(
+        "AssignmentSubmission",
+        back_populates="assignment",
+        cascade="all, delete-orphan",
+    )
+
 class Classroom(Base):
     __tablename__ = "classrooms"
 
@@ -83,6 +109,25 @@ class Classroom(Base):
     teacher = relationship("User", back_populates="classrooms_taught")
     students = relationship("User", secondary=classroom_students, back_populates="classrooms_enrolled")
     exams = relationship("Exam", back_populates="classroom")
+    assignments = relationship("Assignment", back_populates="classroom")
+
+class AssignmentSubmission(Base):
+    __tablename__ = "assignment_submissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    answer_text = Column(Text, nullable=False)
+    submitted_at = Column(DateTime, default=datetime.datetime.utcnow)
+    status = Column(String(50), nullable=False, default="Evaluated")
+    score = Column(Float, nullable=True)
+    concept_understanding_pct = Column(Float, nullable=True)
+    feedback = Column(Text, nullable=True)
+    topic_mastery = Column(JSON, nullable=True)
+    diagnostic_feedback = Column(JSON, nullable=True)
+
+    assignment = relationship("Assignment", back_populates="submissions")
+    student = relationship("User", back_populates="assignment_submissions")
 
 class Question(Base):
     __tablename__ = "questions"
@@ -114,7 +159,7 @@ class ExamAttempt(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     started_at = Column(DateTime, default=datetime.datetime.utcnow)
     submitted_at = Column(DateTime, nullable=True)
-    status = Column(String(255), default="InProgress")  # InProgress, Completed, Evaluated
+    status = Column(String(255), default="InProgress")  # InProgress, Submitted, Completed, Evaluated
     score = Column(Float, nullable=True)
     evaluation_report = Column(JSON, nullable=True)  # breakdown of score, suggestions
     feedback = Column(Text, nullable=True)

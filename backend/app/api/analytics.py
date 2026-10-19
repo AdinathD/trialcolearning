@@ -18,7 +18,10 @@ def get_student_analytics(
     Computes analytics for the student's progress.
     """
     # 1. Basic stats
-    attempts = db.query(ExamAttempt).filter(ExamAttempt.user_id == current_user.id, ExamAttempt.status == "Completed").all()
+    attempts = db.query(ExamAttempt).filter(
+        ExamAttempt.user_id == current_user.id,
+        ExamAttempt.status.in_(["Submitted", "Completed", "Evaluated"])
+    ).all()
     total_attempts = len(attempts)
     
     if total_attempts == 0:
@@ -32,11 +35,13 @@ def get_student_analytics(
             "recommendations": ["Take your first generated quiz to see AI recommendations!"]
         }
         
-    avg_score = sum(a.score for a in attempts) / total_attempts
+    scored_attempts = [a for a in attempts if a.score is not None]
+    avg_score = sum(a.score for a in scored_attempts) / len(scored_attempts) if scored_attempts else 0.0
     
     # 2. Score History (chronological)
     score_history = []
-    for idx, att in enumerate(sorted(attempts, key=lambda x: x.started_at)):
+    history_attempts = [a for a in attempts if a.score is not None]
+    for idx, att in enumerate(sorted(history_attempts, key=lambda x: x.started_at)):
         exam = db.query(Exam).filter(Exam.id == att.exam_id).first()
         score_history.append({
             "attempt_number": idx + 1,
@@ -51,7 +56,7 @@ def get_student_analytics(
     # We load all submitted answers for this user
     user_submissions = db.query(AnswerSubmission).join(ExamAttempt).filter(
         ExamAttempt.user_id == current_user.id,
-        ExamAttempt.status == "Completed"
+        ExamAttempt.status.in_(["Completed", "Evaluated"])
     ).all()
     
     topic_data = {}
@@ -177,9 +182,11 @@ def get_teacher_analytics(
         }
         
     attempts = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids)).all()
+    submitted_attempts = [a for a in attempts if a.status in ["Submitted", "Completed", "Evaluated"]]
     completed_attempts = [a for a in attempts if a.status in ["Completed", "Evaluated"]]
     total_completed = len(completed_attempts)
-    avg_score = sum(a.score for a in completed_attempts if a.score is not None) / total_completed if total_completed > 0 else 0.0
+    scored_attempts = [a for a in completed_attempts if a.score is not None]
+    avg_score = sum(a.score for a in scored_attempts) / len(scored_attempts) if scored_attempts else 0.0
 
     # Aggregate Concept Understanding %
     concept_pcts = [a.concept_understanding_pct for a in completed_attempts if a.concept_understanding_pct is not None]
@@ -213,9 +220,13 @@ def get_teacher_analytics(
 
     for exam in exams:
         ex_attempts = [a for a in attempts if a.exam_id == exam.id]
+        submitted_exam_attempts = [
+            a for a in ex_attempts if a.status in ["Submitted", "Completed", "Evaluated"]
+        ]
         comp_attempts = [a for a in ex_attempts if a.status in ["Completed", "Evaluated"]]
-        ex_attempts_count = len(comp_attempts)
-        ex_avg = sum(a.score for a in comp_attempts if a.score is not None) / ex_attempts_count if ex_attempts_count > 0 else 0.0
+        ex_attempts_count = len(submitted_exam_attempts)
+        ex_scored_attempts = [a for a in comp_attempts if a.score is not None]
+        ex_avg = sum(a.score for a in ex_scored_attempts) / len(ex_scored_attempts) if ex_scored_attempts else 0.0
 
         # Check enrolled students in classroom if assigned
         enrolled_students = []
@@ -225,7 +236,7 @@ def get_teacher_analytics(
             # All registered students can be considered potential cohort
             enrolled_students = db.query(User).filter(User.role == "Student").all()
 
-        submitted_user_ids = {a.user_id for a in comp_attempts}
+        submitted_user_ids = {a.user_id for a in submitted_exam_attempts}
         missed_students = [s for s in enrolled_students if s.id not in submitted_user_ids]
         
         is_overdue = False
@@ -257,7 +268,8 @@ def get_teacher_analytics(
             "missed_count": len(missed_students),
             "due_date": exam.due_date.strftime("%Y-%m-%d %H:%M") if exam.due_date else None,
             "is_overdue": is_overdue,
-            "average_score": round(ex_avg, 2)
+            "average_score": round(ex_avg, 2),
+            "pending_evaluation_count": len(submitted_exam_attempts) - len(comp_attempts)
         })
 
     # Detailed Submissions Roster with 1-click re-evaluation & student profile diagnostics
@@ -286,7 +298,7 @@ def get_teacher_analytics(
 
     return {
         "total_exams": total_exams,
-        "total_student_attempts": total_completed,
+        "total_student_attempts": len(submitted_attempts),
         "average_class_score": round(avg_score, 2),
         "average_concept_understanding_pct": avg_concept_pct,
         "overdue_count": len(overdue_alerts),

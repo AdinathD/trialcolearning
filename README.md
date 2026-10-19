@@ -9,7 +9,9 @@ A highly polished, resume-worthy, and production-ready full-stack AI application
 - **RAG Document Indexer:** Upload PDF/DOCX/TXT study materials to generate contextual, accurate questions based directly on the uploaded corpus.
 - **Interactive Exam Environment:** Fullscreen mode, anti-cheat warnings, timed sessions, code editors for programming questions, and mark-for-review capabilities.
 - **AI Answer Evaluation:** Semantic grading for theory questions and sandbox execution simulation for coding challenges, returning intelligent feedback and missing keywords.
-- **Advanced Analytics:** Comprehensive Recharts-powered dashboard showing historical performance, score trends, and AI-recommended study topics.
+- **Dual-Role Assessment Hub:** Students upload submissions and track marks, status, topic mastery, learning gaps, and remediation actions; faculty monitor completeness, overdue work, and cohort quality metrics.
+- **Manual Assignment Workflow:** Faculty can publish written assignments with a private reference rubric; students submit typed answers and receive automated marks, concept-understanding percentages, learning-gap analysis, and targeted improvement suggestions.
+- **Advanced Analytics:** Comprehensive Recharts-powered dashboard showing historical performance, score trends, subject/topic comprehension percentages, submission completeness, and AI-recommended study topics.
 - **PDF Reports:** High-resolution, professional PDF exports of student evaluation reports using HTML2Canvas and jsPDF.
 - **Modern UI/UX:** Built with TailwindCSS, Framer Motion, and Shadcn UI with responsive design, glassmorphism aesthetics, and dark mode support.
 

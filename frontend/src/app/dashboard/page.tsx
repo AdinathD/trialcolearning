@@ -13,6 +13,20 @@ export default function DashboardPage() {
   const [exams, setExams] = useState<any[]>([]);
   const [studentAnalytics, setStudentAnalytics] = useState<any>(null);
   const [teacherAnalytics, setTeacherAnalytics] = useState<any>(null);
+  const [assignments, setAssignments] = useState<any[]>([]);
+  const [assignmentSubmissions, setAssignmentSubmissions] = useState<any[]>([]);
+  const [facultyAssignmentSubmissions, setFacultyAssignmentSubmissions] = useState<any[]>([]);
+  const [selectedAssignment, setSelectedAssignment] = useState<any>(null);
+  const [assignmentAnswer, setAssignmentAnswer] = useState('');
+  const [assignmentSubmitting, setAssignmentSubmitting] = useState(false);
+  const [assignmentCreating, setAssignmentCreating] = useState(false);
+  const [assignmentTitle, setAssignmentTitle] = useState('');
+  const [assignmentInstructions, setAssignmentInstructions] = useState('');
+  const [assignmentReferenceAnswer, setAssignmentReferenceAnswer] = useState('');
+  const [assignmentSubject, setAssignmentSubject] = useState('Data Structures');
+  const [assignmentTopic, setAssignmentTopic] = useState('Core Concepts');
+  const [assignmentMarks, setAssignmentMarks] = useState(100);
+  const [assignmentDueDate, setAssignmentDueDate] = useState('');
 
   // Forms
   const [subject, setSubject] = useState('Data Structures');
@@ -49,9 +63,11 @@ export default function DashboardPage() {
     fetchExams();
     if (user?.role === 'Student') {
       fetchStudentAnalytics();
+      fetchAssignments();
     } else {
       fetchTeacherAnalytics();
       fetchUploadedFiles();
+      fetchAssignments();
     }
   }, [isAuthenticated, user?.role, router]);
 
@@ -91,6 +107,68 @@ export default function DashboardPage() {
       }
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const fetchAssignments = async () => {
+    try {
+      const res = await api.get('/assignments');
+      setAssignments(res.data);
+      if (user?.role === 'Student') {
+        const submissionsRes = await api.get('/assignments/student/submissions');
+        setAssignmentSubmissions(submissionsRes.data);
+      } else {
+        const submissionsRes = await api.get('/assignments/teacher/submissions');
+        setFacultyAssignmentSubmissions(submissionsRes.data);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCreateAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAssignmentCreating(true);
+    try {
+      await api.post('/assignments', {
+        title: assignmentTitle,
+        instructions: assignmentInstructions,
+        reference_answer: assignmentReferenceAnswer || null,
+        subject: assignmentSubject,
+        topic: assignmentTopic,
+        max_marks: assignmentMarks,
+        due_date: assignmentDueDate ? new Date(assignmentDueDate).toISOString() : null,
+        status: 'Published',
+      });
+      setAssignmentTitle('');
+      setAssignmentInstructions('');
+      setAssignmentReferenceAnswer('');
+      setAssignmentDueDate('');
+      await fetchAssignments();
+      alert('Assignment published successfully.');
+    } catch (err: any) {
+      alert(err.response?.data?.detail || 'Could not publish assignment.');
+    } finally {
+      setAssignmentCreating(false);
+    }
+  };
+
+  const handleSubmitAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAssignment || !assignmentAnswer.trim()) return;
+    setAssignmentSubmitting(true);
+    try {
+      await api.post(`/assignments/${selectedAssignment.id}/submit`, {
+        answer_text: assignmentAnswer,
+      });
+      setAssignmentAnswer('');
+      setSelectedAssignment(null);
+      await fetchAssignments();
+      alert('Assignment submitted and analyzed. Your diagnostic feedback is now available below.');
+    } catch (err: any) {
+      alert(err.response?.data?.detail || 'Could not submit assignment.');
+    } finally {
+      setAssignmentSubmitting(false);
     }
   };
 
@@ -421,6 +499,35 @@ export default function DashboardPage() {
           <div className="p-6 rounded-xl glass shadow-sm">
             <h3 className="text-lg font-bold mb-1 dark:text-white">My Submissions, Marks & Diagnostic Feedback</h3>
             <p className="text-xs text-slate-400 mb-4">Review evaluated marks, conceptual mastery %, attached documents, and targeted continuous improvement notes.</p>
+            {studentAnalytics?.diagnostic_feedback && (
+              <div className="mb-5 grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="p-4 rounded-lg bg-blue-500/10 border border-blue-500/20">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-blue-400 mb-1">Latest evaluation</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    {studentAnalytics.diagnostic_feedback.summary_verdict || 'Evaluation completed'}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-300 mt-2">
+                    {studentAnalytics.diagnostic_feedback.targeted_feedback || 'No targeted feedback was generated.'}
+                  </p>
+                </div>
+                <div className="lg:col-span-2 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/20">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-yellow-500 mb-2">Actionable learning gaps</div>
+                  {studentAnalytics.learning_gaps?.length ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {studentAnalytics.learning_gaps.map((gap: any, index: number) => (
+                        <div key={index} className="text-xs">
+                          <span className="font-bold text-slate-900 dark:text-white">{gap.topic}: </span>
+                          <span className="text-slate-600 dark:text-slate-300">{gap.gap_summary}</span>
+                          <div className="text-blue-500 mt-0.5">Next step: {gap.remediation_action}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500">No learning gaps were detected in the latest evaluated submission.</p>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -466,12 +573,26 @@ export default function DashboardPage() {
                           )}
                         </td>
                         <td className="py-3.5 px-4 flex gap-2">
-                          <button
-                            onClick={() => router.push(`/result/${sub.attempt_id}`)}
-                            className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded text-xs transition-colors"
-                          >
-                            View Diagnostic Report
-                          </button>
+                          <div className="space-y-2 min-w-[220px]">
+                            <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              sub.status === 'Evaluated' || sub.status === 'Completed'
+                                ? 'bg-green-500/20 text-green-400'
+                                : 'bg-yellow-500/20 text-yellow-400'
+                            }`}>
+                              {sub.status === 'Submitted' ? 'Awaiting faculty evaluation' : sub.status}
+                            </span>
+                            {sub.diagnostic_feedback?.targeted_feedback && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-300">
+                                {sub.diagnostic_feedback.targeted_feedback}
+                              </p>
+                            )}
+                            <button
+                              onClick={() => router.push(`/result/${sub.attempt_id}`)}
+                              className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded text-xs transition-colors"
+                            >
+                              View Full Diagnostic Report
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -487,9 +608,73 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Exam listings */}
+          {/* MANUAL ASSIGNMENTS SECTION */}
           <div className="p-6 rounded-xl glass shadow-sm">
-            <h3 className="text-lg font-bold mb-4 dark:text-white">Active Exam Papers</h3>
+            <div className="flex flex-col md:flex-row justify-between md:items-center gap-2 mb-4">
+              <div>
+                <h3 className="text-lg font-bold dark:text-white">Manual Assignments</h3>
+                <p className="text-xs text-slate-400">Type and submit your answer, then review marks, concept mastery, and improvement guidance.</p>
+              </div>
+              <span className="text-xs font-bold uppercase tracking-wider text-purple-400">Student Phase</span>
+            </div>
+            {selectedAssignment && (
+              <form onSubmit={handleSubmitAssignment} className="mb-5 p-4 rounded-lg border border-purple-500/30 bg-purple-500/5 space-y-3">
+                <div className="flex justify-between gap-4">
+                  <div>
+                    <h4 className="font-bold dark:text-white">{selectedAssignment.title}</h4>
+                    <p className="text-xs text-slate-400">{selectedAssignment.subject} · {selectedAssignment.topic}</p>
+                  </div>
+                  <button type="button" onClick={() => setSelectedAssignment(null)} className="text-xs text-slate-400 hover:text-white">Cancel</button>
+                </div>
+                <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{selectedAssignment.instructions}</p>
+                <textarea
+                  value={assignmentAnswer}
+                  onChange={(e) => setAssignmentAnswer(e.target.value)}
+                  required
+                  rows={8}
+                  placeholder="Write your answer here..."
+                  className="w-full px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+                <button type="submit" disabled={assignmentSubmitting} className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded text-xs font-bold">
+                  {assignmentSubmitting ? 'Analyzing answer...' : 'Submit for AI Evaluation'}
+                </button>
+              </form>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {assignments.map((assignment) => {
+                const submission = assignmentSubmissions.find((item) => item.assignment_id === assignment.id);
+                return (
+                  <div key={assignment.id} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/5 space-y-3">
+                    <div className="flex justify-between gap-3">
+                      <div>
+                        <h4 className="font-bold dark:text-white">{assignment.title}</h4>
+                        <p className="text-xs text-slate-400">{assignment.subject} · {assignment.topic} · {assignment.max_marks} marks</p>
+                      </div>
+                      <span className={`h-fit px-2 py-0.5 rounded text-[10px] font-bold uppercase ${submission ? 'bg-green-500/20 text-green-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
+                        {submission ? 'Evaluated' : 'Pending'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-300 line-clamp-3">{assignment.instructions}</p>
+                    {submission ? (
+                      <div className="text-xs space-y-1">
+                        <div className="font-bold text-blue-400">{submission.score} / {assignment.max_marks} marks · {submission.concept_understanding_pct}% concept understanding</div>
+                        <div className="text-slate-600 dark:text-slate-300">{submission.feedback}</div>
+                        {submission.diagnostic_feedback?.targeted_feedback && <div className="text-purple-400">Improvement: {submission.diagnostic_feedback.targeted_feedback}</div>}
+                      </div>
+                    ) : (
+                      <button onClick={() => setSelectedAssignment(assignment)} className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded text-xs font-bold">Open Assignment</button>
+                    )}
+                  </div>
+                );
+              })}
+              {assignments.length === 0 && <p className="text-sm text-slate-500">No manual assignments have been published yet.</p>}
+            </div>
+          </div>
+
+          {/* AUTO-GENERATED EXAMS SECTION */}
+          <div className="p-6 rounded-xl glass shadow-sm">
+            <h3 className="text-lg font-bold mb-1 dark:text-white">Auto-Generated Exams</h3>
+            <p className="text-xs text-slate-400 mb-4">AI-generated timed assessments and automatic question evaluation.</p>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -570,6 +755,77 @@ export default function DashboardPage() {
                 {teacherAnalytics?.overdue_count || 0}
               </div>
             </div>
+          </div>
+
+          {/* MANUAL ASSIGNMENTS SECTION */}
+          <div className="p-6 rounded-xl glass shadow-sm">
+            <div className="flex flex-col md:flex-row justify-between md:items-center gap-2 mb-4">
+              <div>
+                <h3 className="text-lg font-bold dark:text-white">Manual Assignments</h3>
+                <p className="text-xs text-slate-400">Create a written task with an optional reference rubric. Students receive AI-scored diagnostic feedback after submission.</p>
+              </div>
+              <span className="text-xs font-bold uppercase tracking-wider text-purple-400">Faculty Phase</span>
+            </div>
+            <form onSubmit={handleCreateAssignment} className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <input required value={assignmentTitle} onChange={(e) => setAssignmentTitle(e.target.value)} placeholder="Assignment title" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              <input required value={assignmentSubject} onChange={(e) => setAssignmentSubject(e.target.value)} placeholder="Subject" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              <input required value={assignmentTopic} onChange={(e) => setAssignmentTopic(e.target.value)} placeholder="Topic or concept" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              <div className="grid grid-cols-2 gap-3">
+                <input required type="number" min="1" value={assignmentMarks} onChange={(e) => setAssignmentMarks(Number(e.target.value))} placeholder="Max marks" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+                <input type="datetime-local" value={assignmentDueDate} onChange={(e) => setAssignmentDueDate(e.target.value)} className="px-2 py-2 text-xs rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              </div>
+              <textarea required value={assignmentInstructions} onChange={(e) => setAssignmentInstructions(e.target.value)} rows={5} placeholder="Assignment question and instructions for students" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              <textarea value={assignmentReferenceAnswer} onChange={(e) => setAssignmentReferenceAnswer(e.target.value)} rows={5} placeholder="Optional reference answer / marking rubric (not shown to students)" className="px-3 py-2 text-sm rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" />
+              <button type="submit" disabled={assignmentCreating} className="md:col-span-2 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded font-bold text-sm">
+                {assignmentCreating ? 'Publishing assignment...' : 'Publish Manual Assignment'}
+              </button>
+            </form>
+            <div className="space-y-3">
+              {assignments.map((assignment) => (
+                <div key={assignment.id} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row justify-between gap-3">
+                  <div>
+                    <div className="font-bold dark:text-white">{assignment.title}</div>
+                    <div className="text-xs text-slate-400">{assignment.subject} · {assignment.topic} · Due {assignment.due_date ? new Date(assignment.due_date).toLocaleString() : 'No deadline'}</div>
+                  </div>
+                  <div className="text-xs font-bold text-purple-400">{assignment.status}</div>
+                </div>
+              ))}
+              {assignments.length === 0 && <p className="text-sm text-slate-500">Create your first manual assignment above.</p>}
+            </div>
+            {facultyAssignmentSubmissions.length > 0 && (
+              <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800">
+                <h4 className="font-bold dark:text-white mb-3">Assignment Submissions & AI Diagnostics</h4>
+                <div className="space-y-3">
+                  {facultyAssignmentSubmissions.map((submission) => {
+                    const assignment = assignments.find((item) => item.id === submission.assignment_id);
+                    return (
+                      <div key={submission.id} className="p-4 rounded-lg bg-slate-900/40 border border-slate-800">
+                        <div className="flex flex-col md:flex-row justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-100">{assignment?.title || `Assignment #${submission.assignment_id}`}</div>
+                            <div className="text-xs text-slate-400">Student #{submission.student_id} · {new Date(submission.submitted_at).toLocaleString()}</div>
+                          </div>
+                          <div className="text-sm font-bold text-blue-400">{submission.score} / {assignment?.max_marks || 100} · {submission.concept_understanding_pct}% understanding</div>
+                        </div>
+                        <p className="text-xs text-slate-300 mt-2 whitespace-pre-wrap line-clamp-3">{submission.answer_text}</p>
+                        <p className="text-xs text-purple-300 mt-2">{submission.feedback}</p>
+                        {submission.diagnostic_feedback?.learning_gaps?.length > 0 && (
+                          <div className="text-xs text-yellow-300 mt-1">
+                            Learning gaps: {submission.diagnostic_feedback.learning_gaps.map((gap: any) => gap.topic).join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* AUTO-GENERATED EXAMS SECTION */}
+          <div className="mb-[-1rem]">
+            <h2 className="text-xl font-extrabold dark:text-white">Auto-Generated Exams</h2>
+            <p className="text-xs text-slate-400">Use the AI generator below for structured, timed assessments.</p>
           </div>
 
           {/* Setup generator and PDF upload panel */}

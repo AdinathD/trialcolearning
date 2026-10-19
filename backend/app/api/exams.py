@@ -11,6 +11,7 @@ from app.utils.code_evaluator import execute_code_safely, get_mock_test_cases
 from app.api import deps
 from app.api.ws import manager
 import os
+import uuid
 from fastapi import UploadFile, File, Form
 from app.core.config import settings
 
@@ -233,20 +234,25 @@ async def upload_submission_file(
     if not attempt:
         raise HTTPException(status_code=404, detail="Attempt not found")
         
-    file_ext = file.filename.split(".")[-1].lower()
+    original_filename = file.filename or "submission"
+    file_ext = original_filename.rsplit(".", 1)[-1].lower() if "." in original_filename else ""
     if file_ext not in ["pdf", "docx", "txt"]:
         raise HTTPException(status_code=400, detail="Invalid format. Supported: PDF, DOCX, TXT")
         
-    safe_name = f"sub_{attempt_id}_{file.filename}"
+    safe_name = f"sub_{attempt_id}_{uuid.uuid4().hex}.{file_ext}"
     file_path = os.path.join(settings.UPLOAD_DIR, safe_name)
     with open(file_path, "wb") as buffer:
         content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="The submission file is empty")
         buffer.write(content)
         
-    attempt.attachment_filename = file.filename
+    attempt.attachment_filename = original_filename
     attempt.attachment_path = file_path
     if notes:
         attempt.submission_notes = notes
+    attempt.submitted_at = datetime.datetime.utcnow()
+    attempt.status = "Submitted"
     db.commit()
     db.refresh(attempt)
     return attempt
@@ -268,6 +274,8 @@ def evaluate_submission_faculty(
     exam = db.query(Exam).filter(Exam.id == attempt.exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Associated exam not found")
+    if current_user.role != "Admin" and exam.created_by_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only evaluate submissions for your own exams")
         
     questions = {q.id: q for q in exam.questions}
     answers = db.query(AnswerSubmission).filter(AnswerSubmission.attempt_id == attempt.id).all()
@@ -321,7 +329,7 @@ def evaluate_submission_faculty(
         "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
     }
     attempt.feedback = ai_analysis.get("targeted_feedback", "Automated evaluation completed by faculty agent.")
-    attempt.status = "Completed"
+    attempt.status = "Evaluated"
     
     db.commit()
     db.refresh(attempt)
