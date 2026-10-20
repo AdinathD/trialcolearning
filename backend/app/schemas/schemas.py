@@ -115,6 +115,7 @@ class ExamGenerateRequest(BaseModel):
     duration: int = 30
     language: str = "English"
     due_date: Optional[datetime] = None
+    generation_context: Optional[str] = None
 
 # --- MANUAL ASSIGNMENT SCHEMAS ---
 class AssignmentCreate(BaseModel):
@@ -159,6 +160,7 @@ class AssignmentSubmissionOut(BaseModel):
     feedback: Optional[str] = None
     topic_mastery: Optional[Dict[str, Any]] = None
     diagnostic_feedback: Optional[Dict[str, Any]] = None
+    evaluation_metadata: Optional[Dict[str, Any]] = None
 
     class Config:
         from_attributes = True
@@ -200,6 +202,7 @@ class ExamAttemptOut(BaseModel):
     topic_mastery: Optional[Dict[str, Any]] = None
     concept_understanding_pct: Optional[float] = None
     diagnostic_feedback: Optional[Dict[str, Any]] = None
+    evaluation_metadata: Optional[Dict[str, Any]] = None
     answers: List[AnswerSubmissionOut] = []
 
     class Config:

@@ -328,6 +328,14 @@ def evaluate_submission_faculty(
         "learning_gaps": ai_analysis.get("learning_gaps", []),
         "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
     }
+    attempt.evaluation_metadata = {
+        "answer_evaluations": [
+            {"question_id": q_id, "source": "ai_or_fallback"}
+            for q_id, question in questions.items()
+            if question.type == "Theory" and ans_map.get(q_id)
+        ],
+        "mastery_analysis": ai_analysis.get("evaluation_metadata"),
+    }
     attempt.feedback = ai_analysis.get("targeted_feedback", "Automated evaluation completed by faculty agent.")
     attempt.status = "Evaluated"
     
@@ -433,7 +441,7 @@ def submit_exam_attempt(
     attempt.evaluation_report = {
         "total_marks": exam.max_marks,
         "score_obtained": attempt.score,
-        "breakdown": evaluation_breakdown
+        "breakdown": evaluation_breakdown,
     }
     
     # Run Automated AI Evaluation Engine: topic mastery & concept understanding analysis
@@ -466,6 +474,17 @@ def submit_exam_attempt(
         "learning_gaps": ai_analysis.get("learning_gaps", []),
         "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
     }
+    attempt.evaluation_metadata = {
+        "answer_evaluations": [
+            {
+                "question_id": question_id,
+                "source": "deterministic_grading" if details["type"] != "Theory" else "ai_or_fallback",
+            }
+            for question_id, details in evaluation_breakdown.items()
+        ],
+        "mastery_analysis": ai_analysis.get("evaluation_metadata"),
+    }
+    attempt.evaluation_report["evaluation_metadata"] = attempt.evaluation_metadata
     attempt.feedback = ai_analysis.get("targeted_feedback", "Evaluation complete.")
         
     db.commit()

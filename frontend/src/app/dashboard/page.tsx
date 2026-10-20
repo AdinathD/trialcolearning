@@ -69,6 +69,16 @@ export default function DashboardPage() {
       fetchUploadedFiles();
       fetchAssignments();
     }
+    const refreshTimer = window.setInterval(() => {
+      if (user?.role === 'Student') {
+        fetchStudentAnalytics();
+        fetchAssignments();
+      } else {
+        fetchTeacherAnalytics();
+        fetchAssignments();
+      }
+    }, 30000);
+    return () => window.clearInterval(refreshTimer);
   }, [isAuthenticated, user?.role, router]);
 
   const fetchExams = async () => {
@@ -448,6 +458,22 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          {studentAnalytics?.subject_performance?.length > 0 && (
+            <div className="p-6 rounded-xl glass shadow-sm">
+              <h3 className="text-lg font-bold dark:text-white">Subject-Level Understanding</h3>
+              <p className="text-xs text-slate-400 mb-4">Aggregated across evaluated exams and assignments.</p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {studentAnalytics.subject_performance.map((subject: any) => (
+                  <div key={subject.subject} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+                    <div className="font-bold dark:text-white">{subject.subject}</div>
+                    <div className="text-2xl font-black text-blue-400 mt-1">{subject.concept_understanding_pct}%</div>
+                    <div className="text-xs text-slate-500">Concept understanding · {subject.assessed_submissions} submissions</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Student Phase: Upload Submission Document Modal / Drawer */}
           {submittingAttemptId && (
             <div className="p-6 rounded-xl border border-blue-500/40 bg-blue-500/5 glass space-y-4">
@@ -585,6 +611,15 @@ export default function DashboardPage() {
                               <p className="text-[11px] text-slate-500 dark:text-slate-300">
                                 {sub.diagnostic_feedback.targeted_feedback}
                               </p>
+                            )}
+                            {sub.evaluation_metadata?.mastery_analysis && (
+                              <div className={`text-[10px] font-bold uppercase ${
+                                sub.evaluation_metadata.mastery_analysis.fallback_used ? 'text-yellow-500' : 'text-green-500'
+                              }`}>
+                                {sub.evaluation_metadata.mastery_analysis.fallback_used
+                                  ? 'Provisional: AI unavailable; faculty review required'
+                                  : `AI evaluated by ${sub.evaluation_metadata.mastery_analysis.model}`}
+                              </div>
                             )}
                             <button
                               onClick={() => router.push(`/result/${sub.attempt_id}`)}
@@ -739,6 +774,21 @@ export default function DashboardPage() {
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Total Exams Created</div>
               <div className="text-4xl font-extrabold mt-2 dark:text-white">{teacherAnalytics?.total_exams || 0}</div>
             </div>
+            {teacherAnalytics?.subject_performance?.length > 0 && (
+              <div className="p-6 rounded-xl glass shadow-sm">
+                <h3 className="text-lg font-bold dark:text-white">Subject-Level Class Performance</h3>
+                <p className="text-xs text-slate-400 mb-4">Average understanding across all evaluated exams and assignments.</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {teacherAnalytics.subject_performance.map((subject: any) => (
+                    <div key={subject.subject} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-bold dark:text-white">{subject.subject}</div>
+                      <div className="text-2xl font-black text-blue-400 mt-1">{subject.concept_understanding_pct}%</div>
+                      <div className="text-xs text-slate-500">Class understanding · {subject.assessed_submissions} submissions</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="p-6 rounded-xl glass shadow-sm">
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Total Submissions</div>
               <div className="text-4xl font-extrabold mt-2 text-purple-500">{teacherAnalytics?.total_student_attempts || 0}</div>
@@ -827,6 +877,41 @@ export default function DashboardPage() {
             <h2 className="text-xl font-extrabold dark:text-white">Auto-Generated Exams</h2>
             <p className="text-xs text-slate-400">Use the AI generator below for structured, timed assessments.</p>
           </div>
+
+          {teacherAnalytics?.assignments_breakdown?.length > 0 && (
+            <div className="p-6 rounded-xl glass shadow-sm">
+              <div className="flex justify-between items-center mb-4">
+                <div>
+                  <h3 className="text-lg font-bold dark:text-white">Manual Assignment Completeness</h3>
+                  <p className="text-xs text-slate-400">Live submission coverage and average quality for faculty-created assignments.</p>
+                </div>
+                <span className="text-xs text-green-400 font-bold">Refreshes every 30s</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {teacherAnalytics.assignments_breakdown.map((assignment: any) => (
+                  <div key={assignment.assignment_id} className="p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+                    <div className="flex justify-between gap-3">
+                      <span className="font-bold dark:text-white">{assignment.title}</span>
+                      <span className={assignment.is_overdue ? 'text-red-400 font-bold text-xs' : 'text-slate-400 text-xs'}>
+                        {assignment.is_overdue ? 'OVERDUE' : assignment.due_date || 'No deadline'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">{assignment.subject} · {assignment.topic}</div>
+                    <div className="flex justify-between text-xs mt-3">
+                      <span>{assignment.submissions_count}/{assignment.enrolled_count} submitted</span>
+                      <span className="font-bold text-blue-400">{assignment.completeness_pct}% complete</span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-800 rounded-full mt-2 overflow-hidden">
+                      <div className="h-full bg-purple-500" style={{ width: `${Math.min(100, assignment.completeness_pct)}%` }} />
+                    </div>
+                    <div className="text-xs text-slate-500 mt-2">
+                      {assignment.missed_count} missing · Class average: {assignment.average_score}/{assignment.max_marks}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Setup generator and PDF upload panel */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">

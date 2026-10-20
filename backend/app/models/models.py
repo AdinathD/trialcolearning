@@ -125,6 +125,7 @@ class AssignmentSubmission(Base):
     feedback = Column(Text, nullable=True)
     topic_mastery = Column(JSON, nullable=True)
     diagnostic_feedback = Column(JSON, nullable=True)
+    evaluation_metadata = Column(JSON, nullable=True)
 
     assignment = relationship("Assignment", back_populates="submissions")
     student = relationship("User", back_populates="assignment_submissions")
@@ -169,6 +170,7 @@ class ExamAttempt(Base):
     topic_mastery = Column(JSON, nullable=True)  # { topic_name: { earned, total, percentage, mastery_level, key_gaps: [...] } }
     concept_understanding_pct = Column(Float, nullable=True)  # percentage-based measure of concept understanding
     diagnostic_feedback = Column(JSON, nullable=True)  # targeted feedback, recommendations, learning gaps
+    evaluation_metadata = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships

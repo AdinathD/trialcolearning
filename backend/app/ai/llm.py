@@ -1,5 +1,7 @@
 import json
 import logging
+import re
+from difflib import SequenceMatcher
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 
@@ -27,10 +29,83 @@ class AIExamStructure(BaseModel):
     questions: List[AIQuestionStructure] = Field(description="List of generated questions")
 
 
+def _first_value(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
+    for key in keys:
+        value = data.get(key)
+        if value is not None and value != "":
+            return value
+    return default
+
+
+def _normalize_exam_payload(payload: Dict[str, Any], req: ExamGenerateRequest) -> Dict[str, Any]:
+    """Normalize common provider field names before validating our internal contract."""
+    raw_questions = payload.get("questions")
+    if not isinstance(raw_questions, list):
+        raise ValueError("LLM response must contain a questions array")
+
+    questions = []
+    for number, raw_question in enumerate(raw_questions, start=1):
+        if not isinstance(raw_question, dict):
+            raise ValueError(f"LLM question {number} must be an object")
+        question_type = _first_value(
+            raw_question, "type", "question_type", "format", default=req.question_types[0]
+        )
+        questions.append({
+            "text": _first_value(raw_question, "text", "question", "question_text"),
+            "type": question_type,
+            "options": _first_value(raw_question, "options", "choices"),
+            "correct_answer": _first_value(
+                raw_question, "correct_answer", "answer", "expected_answer", "solution", default=""
+            ),
+            "explanation": _first_value(
+                raw_question, "explanation", "rationale", "answer_explanation", default=""
+            ),
+            "difficulty": _first_value(
+                raw_question, "difficulty", "difficulty_level", default=req.difficulty
+            ),
+            "topic": _first_value(
+                raw_question, "topic", "subtopic", "concept", default=req.topic
+            ),
+            "tags": _first_value(
+                raw_question, "tags", "key_concepts", "concepts", default=[]
+            ),
+            "marks": _first_value(raw_question, "marks", "points", "points_possible", default=5.0),
+            "bloom_level": _first_value(
+                raw_question, "bloom_level", "cognitive_level", default=req.bloom_level
+            ),
+        })
+
+    normalized = {
+        "title": _first_value(payload, "title", "exam_title", default=f"AI Generated: {req.topic}"),
+        "description": _first_value(
+            payload, "description", "exam_description", "instructions",
+            default=f"AI-generated assessment for {req.subject}: {req.topic}."
+        ),
+        "questions": questions,
+    }
+    return AIExamStructure.model_validate(normalized).model_dump()
+
+
+def _evaluation_metadata(source: str, model: Optional[str] = None, error: Optional[str] = None) -> Dict[str, Any]:
+    metadata: Dict[str, Any] = {
+        "source": source,
+        "model": model,
+        "fallback_used": source == "deterministic_fallback",
+    }
+    if error:
+        metadata["error"] = error
+    return metadata
+
+
 def generate_exam_ai(req: ExamGenerateRequest) -> Dict[str, Any]:
     """
     Generates exam questions using Gemini, OpenAI, or falls back to programmatic generation.
     """
+    context_instruction = (
+        f"\n\n{req.generation_context}\n"
+        if req.generation_context
+        else ""
+    )
     prompt = (
         f"Generate an exam paper about '{req.subject}' focusing on the topic '{req.topic}'.\n"
         f"Target Difficulty: {req.difficulty}\n"
@@ -39,9 +114,13 @@ def generate_exam_ai(req: ExamGenerateRequest) -> Dict[str, Any]:
         f"Allowed Question Types: {', '.join(req.question_types)}\n"
         f"Language: {req.language}\n\n"
         f"Ensure that coding questions contain simple starter templates. "
-        f"Each MCQ must have exactly 4 options. Return ONLY valid JSON matching the schema."
+        f"Each MCQ must have exactly 4 options. Return ONLY valid JSON with top-level "
+        f"title, description, and questions fields. Each question must use text, type, "
+        f"options, correct_answer, explanation, difficulty, topic, tags, marks, and bloom_level."
+        f"{context_instruction}"
     )
 
+    provider_error = None
     # Let's try Gemini first if selected and configured
     if settings.DEFAULT_LLM_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
         try:
@@ -52,21 +131,22 @@ def generate_exam_ai(req: ExamGenerateRequest) -> Dict[str, Any]:
             client = genai.Client(api_key=settings.GEMINI_API_KEY)
             # Use structured schema mode
             response = client.models.generate_content(
-                model='gemini-2.0-flash',
+                model='gemini-3.8-flash',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    response_schema=AIExamStructure,
                     temperature=0.7,
                 )
             )
-            data = json.loads(response.text)
-            return data
+            return _normalize_exam_payload(json.loads(response.text), req)
         except Exception as e:
+            provider_error = str(e)
             logger.error(f"Gemini generation failed: {e}. Falling back to default or mock.")
             
     # Try OpenAI if selected/available
-    if (settings.DEFAULT_LLM_PROVIDER == "openai" or not settings.GEMINI_API_KEY) and settings.OPENAI_API_KEY:
+    if settings.OPENAI_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None or not settings.GEMINI_API_KEY
+    ):
         try:
             logger.info("Generating using OpenAI Client...")
             import openai
@@ -82,9 +162,7 @@ def generate_exam_ai(req: ExamGenerateRequest) -> Dict[str, Any]:
                 temperature=0.7,
             )
             data = json.loads(response.choices[0].message.content)
-            # Basic validation
-            if "questions" in data:
-                return data
+            return _normalize_exam_payload(data, req)
         except Exception as e:
             logger.error(f"OpenAI generation failed: {e}.")
 
@@ -109,38 +187,89 @@ def evaluate_subjective_answer_ai(question_text: str, model_answer: str, student
         f"- 'key_missing_terms': list of strings (important keywords the student missed)"
     )
 
-    if settings.GEMINI_API_KEY:
+    class EvaluationResult(BaseModel):
+        score: float = Field(ge=0.0, le=1.0)
+        is_correct: bool
+        feedback: str = Field(min_length=1)
+        key_missing_terms: List[str] = Field(default_factory=list)
+
+    provider_error = None
+    if settings.DEFAULT_LLM_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
         try:
             from google import genai
             from google.genai import types
-            
-            class EvaluationResult(BaseModel):
-                score: float
-                is_correct: bool
-                feedback: str
-                key_missing_terms: List[str]
 
             client = genai.Client(api_key=settings.GEMINI_API_KEY)
             response = client.models.generate_content(
-                model='gemini-2.0-flash',
+                model='gemini-3.8-flash',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    response_schema=EvaluationResult,
                     temperature=0.2,
                 )
             )
-            return json.loads(response.text)
+            result = EvaluationResult.model_validate_json(response.text)
+            return {
+                **result.model_dump(),
+                "evaluation_metadata": _evaluation_metadata("gemini", "gemini-3.8-flash"),
+            }
         except Exception as e:
+            provider_error = str(e)
             logger.error(f"Gemini subjective evaluation failed: {e}")
 
-    # Fallback response if offline/no key
-    score = 0.8 if len(student_answer.split()) > 15 else 0.4
+    if settings.OPENAI_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None
+    ):
+        try:
+            import openai
+            client = openai.OpenAI(api_key=settings.OPENAI_API_KEY)
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": "Evaluate the answer and return only JSON matching the requested fields."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+            result = EvaluationResult.model_validate_json(response.choices[0].message.content)
+            return {
+                **result.model_dump(),
+                "evaluation_metadata": _evaluation_metadata("openai", "gpt-4o-mini"),
+            }
+        except Exception as e:
+            provider_error = str(e)
+            logger.error(f"OpenAI subjective evaluation failed: {e}")
+
+    # Keep submissions useful when the provider is unavailable, while clearly
+    # marking the result as provisional rather than presenting it as AI output.
+    reference_tokens = {
+        token for token in re.findall(r"[a-zA-Z0-9]+", model_answer.lower())
+        if len(token) > 2
+    }
+    answer_tokens = {
+        token for token in re.findall(r"[a-zA-Z0-9]+", student_answer.lower())
+        if len(token) > 2
+    }
+    overlap = (
+        len(reference_tokens & answer_tokens) / len(reference_tokens)
+        if reference_tokens else 0.0
+    )
+    similarity = SequenceMatcher(None, model_answer.lower(), student_answer.lower()).ratio()
+    score = round(max(overlap, similarity * 0.75), 2) if student_answer.strip() else 0.0
+    score = min(1.0, score)
+    is_correct = score >= 0.6
+    missing_terms = sorted(reference_tokens - answer_tokens)[:8]
+    feedback = (
+        "AI evaluation was unavailable. A provisional similarity score was calculated "
+        "and faculty review is required before this result is treated as final."
+    )
     return {
         "score": score,
-        "is_correct": score >= 0.7,
-        "feedback": "AI Evaluation simulated. Student answer demonstrates decent comprehension of main topics but could expand on technical nuances.",
-        "key_missing_terms": ["complexity analysis", "edge cases"] if score < 0.7 else []
+        "is_correct": is_correct,
+        "feedback": feedback,
+        "key_missing_terms": missing_terms,
+        "evaluation_metadata": _evaluation_metadata("deterministic_fallback", error=provider_error),
     }
 
 
@@ -152,6 +281,11 @@ class TopicMasteryItem(BaseModel):
     missing_concepts: List[str] = Field(default_factory=list)
     strengths: List[str] = Field(default_factory=list)
 
+
+class TopicMasteryResult(TopicMasteryItem):
+    topic: str
+
+
 class LearningGapItem(BaseModel):
     topic: str
     severity: str = Field(description="High, Medium, or Low")
@@ -160,10 +294,23 @@ class LearningGapItem(BaseModel):
 
 class MasteryAnalysisResult(BaseModel):
     concept_understanding_pct: float = Field(description="Overall conceptual understanding percentage from 0 to 100")
-    topic_mastery: Dict[str, TopicMasteryItem] = Field(description="Dictionary mapping each topic name to its mastery item")
+    topic_mastery: List[TopicMasteryResult] = Field(description="Mastery results for each topic")
     learning_gaps: List[LearningGapItem] = Field(default_factory=list)
     targeted_feedback: str = Field(description="Actionable diagnostic guidance for academic growth")
     summary_verdict: str = Field(description="Concise summary assessment statement")
+
+
+def _mastery_result_payload(result: MasteryAnalysisResult) -> Dict[str, Any]:
+    payload = result.model_dump()
+    payload["topic_mastery"] = {
+        item["topic"]: {
+            key: value
+            for key, value in item.items()
+            if key != "topic"
+        }
+        for item in payload["topic_mastery"]
+    }
+    return payload
 
 
 def analyze_submission_mastery_ai(
@@ -185,17 +332,40 @@ def analyze_submission_mastery_ai(
         f"Submission Details:\n{json.dumps(submission_data, indent=2)}\n\n"
         "Quantify topic mastery and compute a percentage-based measure of concept understanding (0-100%). "
         "Highlight learning gaps with severity (High/Medium/Low) and continuous improvement actions. "
-        "Return ONLY valid JSON matching the schema."
+        "Return ONLY one JSON object with exactly this structure:\n"
+        "{\n"
+        '  "concept_understanding_pct": 0.0,\n'
+        '  "topic_mastery": [{\n'
+        '    "topic": "topic name",\n'
+        '      "earned_score": 0.0,\n'
+        '      "total_score": 0.0,\n'
+        '      "percentage": 0.0,\n'
+        '      "mastery_level": "Mastered",\n'
+        '      "missing_concepts": [],\n'
+        '      "strengths": []\n'
+        "  }],\n"
+        '  "learning_gaps": [{\n'
+        '    "topic": "topic name",\n'
+        '    "severity": "High",\n'
+        '    "gap_summary": "Brief description of the gap",\n'
+        '    "remediation_action": "Specific next action"\n'
+        "  }],\n"
+        '  "targeted_feedback": "Actionable guidance",\n'
+        '  "summary_verdict": "Concise assessment"\n'
+        "}\n"
+        "The topic_mastery value must be an array of objects, with one object per topic. "
+        "Do not use alternative field names such as overall_performance, gap_description, or action."
     )
 
-    if settings.GEMINI_API_KEY:
+    provider_error = None
+    if settings.DEFAULT_LLM_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
         try:
             from google import genai
             from google.genai import types
 
             client = genai.Client(api_key=settings.GEMINI_API_KEY)
             response = client.models.generate_content(
-                model='gemini-2.0-flash',
+                model='gemini-3.8-flash',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -203,11 +373,38 @@ def analyze_submission_mastery_ai(
                     temperature=0.2,
                 )
             )
-            parsed = json.loads(response.text)
-            if "concept_understanding_pct" in parsed and "topic_mastery" in parsed:
-                return parsed
+            result = MasteryAnalysisResult.model_validate_json(response.text)
+            return {
+                **_mastery_result_payload(result),
+                "evaluation_metadata": _evaluation_metadata("gemini", "gemini-3.8-flash"),
+            }
         except Exception as e:
+            provider_error = str(e)
             logger.error(f"Gemini mastery analysis failed: {e}")
+
+    if settings.OPENAI_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None
+    ):
+        try:
+            import openai
+            client = openai.OpenAI(api_key=settings.OPENAI_API_KEY)
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": "Analyze the submission and return only JSON matching the requested schema."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+            result = MasteryAnalysisResult.model_validate_json(response.choices[0].message.content)
+            return {
+                **_mastery_result_payload(result),
+                "evaluation_metadata": _evaluation_metadata("openai", "gpt-4o-mini"),
+            }
+        except Exception as e:
+            provider_error = str(e)
+            logger.error(f"OpenAI mastery analysis failed: {e}")
 
     # Robust deterministic fallback calculation
     topic_map: Dict[str, Dict[str, float]] = {}
@@ -278,7 +475,8 @@ def analyze_submission_mastery_ai(
         "topic_mastery": topic_mastery,
         "learning_gaps": learning_gaps,
         "targeted_feedback": feedback,
-        "summary_verdict": f"{overall_concept_pct}% Concept Comprehension ({'Proficient' if overall_concept_pct >= 80 else 'Developing' if overall_concept_pct >= 50 else 'Needs Attention'})"
+        "summary_verdict": f"{overall_concept_pct}% Concept Comprehension ({'Proficient' if overall_concept_pct >= 80 else 'Developing' if overall_concept_pct >= 50 else 'Needs Attention'})",
+        "evaluation_metadata": _evaluation_metadata("deterministic_fallback", error=provider_error),
     }
 
 
@@ -305,7 +503,7 @@ def generate_study_plan_ai(performance_data: List[Dict[str, Any]]) -> Dict[str, 
             
             client = genai.Client(api_key=settings.GEMINI_API_KEY)
             response = client.models.generate_content(
-                model='gemini-2.5-flash',
+                model='gemini-3.8-flash',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -470,10 +668,57 @@ def get_mock_questions(req: ExamGenerateRequest) -> Dict[str, Any]:
 
     # Trim/pad to requested number of questions
     final_questions = questions[:]
+    variant_number = 1
     while len(final_questions) < req.num_questions:
-        # Clone one of the generated questions to fill up the quota
-        clone = final_questions[0].model_copy()
-        clone.text = clone.text + " (Variant)"
+        clone = questions[(len(final_questions) - len(questions)) % len(questions)].model_copy()
+        if clone.type == "MCQ":
+            mcq_variants = [
+                (
+                    f"Which operation is most appropriate when working with {req.topic}?",
+                    ["A", "B", "C", "D"],
+                    "A",
+                    f"Selecting the operation that directly addresses the {req.topic} task is the most efficient choice.",
+                ),
+                (
+                    f"Which property should a reliable {req.topic} implementation preserve?",
+                    ["Unbounded duplication", "Correctness and consistency", "Random ordering", "Unused storage"],
+                    "B",
+                    f"Correctness and consistency are essential properties of a reliable {req.topic} implementation.",
+                ),
+                (
+                    f"Which consideration improves the scalability of {req.topic} solutions?",
+                    ["Ignoring input size", "Using unnecessary copies", "Choosing suitable time and space trade-offs", "Removing validation"],
+                    "C",
+                    f"Suitable time and space trade-offs allow {req.topic} solutions to scale with larger inputs.",
+                ),
+            ]
+            text, options, correct, explanation = mcq_variants[(variant_number - 1) % len(mcq_variants)]
+            clone.text = text
+            clone.options = options
+            clone.correct_answer = correct
+            clone.explanation = explanation
+        elif clone.type == "Theory":
+            theory_variants = [
+                (
+                    f"Explain how the choice of representation affects the efficiency of {req.topic}.",
+                    f"A complete answer should compare representations for {req.topic}, including their time and space trade-offs.",
+                ),
+                (
+                    f"Describe two practical applications of {req.topic} and explain why each is suitable.",
+                    f"A complete answer should connect {req.topic} to practical applications and justify the design choice.",
+                ),
+                (
+                    f"Analyze the main limitations of common {req.topic} approaches and suggest improvements.",
+                    f"A complete answer should identify limitations of {req.topic} approaches and propose technically justified improvements.",
+                ),
+            ]
+            text, explanation = theory_variants[(variant_number - 1) % len(theory_variants)]
+            clone.text = text
+            clone.correct_answer = explanation
+            clone.explanation = explanation
+        else:
+            clone.text = f"{clone.text} (Practice question {variant_number})"
+        variant_number += 1
         final_questions.append(clone)
     
     final_questions = final_questions[:req.num_questions]

@@ -168,21 +168,17 @@ def generate_exam_from_document(
 
     req = ExamGenerateRequest(
         subject=subject,
-        topic=topic + f" (Context: {uploaded_file.filename})",
+        topic=topic,
         difficulty=difficulty,
         num_questions=num_questions,
         question_types=q_types,
-        duration=duration
+        duration=duration,
+        generation_context=context_instruction,
     )
     
     try:
-        # Call LLM generation (this is identical to normal generate, but prompt builder handles custom context)
-        # We append context instructions to the prompt
-        # Let's adjust topic to contain a hint, and append context inside generate_exam_ai
-        # To avoid altering the shared generate_exam_ai signature, we can hijack the request parameters
-        req.topic = f"{topic}. Use context: {context_instruction}"
-        
-        # We can trigger the exam generator helper
+        # Reuse the normal exam creation path while keeping retrieval context out
+        # of persisted subject/topic fields.
         from app.api.exams import generate_exam as create_generated_exam
         return create_generated_exam(req, db, current_user)
         

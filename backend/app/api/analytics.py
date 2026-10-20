@@ -138,6 +138,7 @@ def get_student_analytics(
             "topic_mastery": att.topic_mastery,
             "feedback": att.feedback,
             "diagnostic_feedback": att.diagnostic_feedback,
+            "evaluation_metadata": att.evaluation_metadata,
             "attachment_filename": att.attachment_filename,
             "submission_notes": att.submission_notes,
             "status": att.status,
@@ -168,7 +169,28 @@ def get_student_analytics(
             "diagnostic_feedback": submission.diagnostic_feedback,
             "status": submission.status,
             "submitted_at": submission.submitted_at.strftime("%Y-%m-%d %H:%M"),
+            "evaluation_metadata": submission.evaluation_metadata,
         })
+
+    subject_aggregates: Dict[str, Dict[str, float]] = {}
+    for record in my_submissions + assignment_records:
+        if record["score"] is None:
+            continue
+        subject = record["subject"]
+        aggregate = subject_aggregates.setdefault(subject, {"earned": 0.0, "possible": 0.0, "understanding": 0.0, "samples": 0})
+        aggregate["earned"] += record["score"]
+        aggregate["possible"] += record["max_marks"]
+        aggregate["understanding"] += record["concept_understanding_pct"] if record["concept_understanding_pct"] is not None else record["percentage"]
+        aggregate["samples"] += 1
+    subject_performance = [
+        {
+            "subject": subject,
+            "average_score_pct": round((value["earned"] / value["possible"] * 100) if value["possible"] else 0.0, 1),
+            "concept_understanding_pct": round(value["understanding"] / value["samples"], 1),
+            "assessed_submissions": int(value["samples"]),
+        }
+        for subject, value in subject_aggregates.items()
+    ]
 
     avg_concept_understanding = round(sum(concept_pcts) / len(concept_pcts), 1) if concept_pcts else round(avg_score, 1)
 
@@ -179,6 +201,7 @@ def get_student_analytics(
         "total_xp": total_xp,
         "badges": badges,
         "topic_performance": topic_performance,
+        "subject_performance": subject_performance,
         "score_history": score_history,
         "weak_topics": weak_topics,
         "recommendations": recommendations,
@@ -265,6 +288,29 @@ def get_teacher_analytics(
                 topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
                 topic_aggregates[top_name]["total"] += top_val.get("total_score", 0.0)
                 topic_aggregates[top_name]["student_count"] += 1
+
+    subject_aggregates: Dict[str, Dict[str, float]] = {}
+    for attempt in completed_attempts:
+        exam = attempt.exam
+        aggregate = subject_aggregates.setdefault(exam.subject, {"understanding": 0.0, "score": 0.0, "samples": 0})
+        aggregate["understanding"] += attempt.concept_understanding_pct or 0.0
+        aggregate["score"] += (attempt.score / exam.max_marks * 100) if exam.max_marks else 0.0
+        aggregate["samples"] += 1
+    for submission in assignment_submissions:
+        assignment = submission.assignment
+        aggregate = subject_aggregates.setdefault(assignment.subject, {"understanding": 0.0, "score": 0.0, "samples": 0})
+        aggregate["understanding"] += submission.concept_understanding_pct or 0.0
+        aggregate["score"] += (submission.score / assignment.max_marks * 100) if submission.score is not None and assignment.max_marks else 0.0
+        aggregate["samples"] += 1
+    subject_performance = [
+        {
+            "subject": subject,
+            "average_score_pct": round(value["score"] / value["samples"], 1) if value["samples"] else 0.0,
+            "concept_understanding_pct": round(value["understanding"] / value["samples"], 1) if value["samples"] else 0.0,
+            "assessed_submissions": int(value["samples"]),
+        }
+        for subject, value in subject_aggregates.items()
+    ]
 
     class_topic_mastery = []
     for top_name, stat in topic_aggregates.items():
@@ -418,6 +464,7 @@ def get_teacher_analytics(
             "concept_understanding_pct": att.concept_understanding_pct,
             "topic_mastery": att.topic_mastery,
             "diagnostic_feedback": att.diagnostic_feedback,
+            "evaluation_metadata": att.evaluation_metadata,
             "attachment_filename": att.attachment_filename,
             "submission_notes": att.submission_notes,
             "status": att.status,
@@ -435,6 +482,7 @@ def get_teacher_analytics(
         "exams_breakdown": exams_breakdown,
         "assignments_breakdown": assignments_breakdown,
         "class_topic_mastery": class_topic_mastery,
+        "subject_performance": subject_performance,
         "submissions_roster": sorted(submissions_roster, key=lambda x: x["submitted_at"], reverse=True),
         "overdue_alerts": overdue_alerts
     }

@@ -179,6 +179,10 @@ def submit_assignment(
         "targeted_feedback": analysis.get("targeted_feedback", ""),
         "key_missing_terms": evaluation.get("key_missing_terms", []),
     }
+    submission.evaluation_metadata = {
+        "answer_evaluation": evaluation.get("evaluation_metadata"),
+        "mastery_analysis": analysis.get("evaluation_metadata"),
+    }
     db.add(submission)
     db.commit()
     db.refresh(submission)

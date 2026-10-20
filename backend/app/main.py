@@ -70,10 +70,29 @@ def seed_database():
             "topic_mastery": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
             "concept_understanding_pct": "FLOAT NULL",
             "diagnostic_feedback": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+            "evaluation_metadata": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
         }
         for col, col_type in col_definitions.items():
             if col not in attempt_cols:
                 db.execute(text(f"ALTER TABLE exam_attempts ADD COLUMN {col} {col_type}"))
+                db.commit()
+
+        # Check assignment_submissions table columns
+        assignment_submission_cols = [
+            c["name"] for c in inspector.get_columns("assignment_submissions")
+        ]
+        assignment_submission_definitions = {
+            "status": "VARCHAR(50) NOT NULL DEFAULT 'Evaluated'",
+            "score": "FLOAT NULL",
+            "concept_understanding_pct": "FLOAT NULL",
+            "feedback": "TEXT NULL",
+            "topic_mastery": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+            "diagnostic_feedback": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+            "evaluation_metadata": "JSON NULL" if not engine.url.drivername.startswith("sqlite") else "TEXT NULL",
+        }
+        for col, col_type in assignment_submission_definitions.items():
+            if col not in assignment_submission_cols:
+                db.execute(text(f"ALTER TABLE assignment_submissions ADD COLUMN {col} {col_type}"))
                 db.commit()
 
         # Check if database is empty
