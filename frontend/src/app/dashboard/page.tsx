@@ -53,6 +53,8 @@ export default function DashboardPage() {
 
   // Faculty Phase: Evaluating submission status
   const [evaluatingAttemptId, setEvaluatingAttemptId] = useState<number | null>(null);
+  const [activeFacultySection, setActiveFacultySection] = useState('overview');
+  const [activeStudentSection, setActiveStudentSection] = useState('overview');
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -346,8 +348,31 @@ export default function DashboardPage() {
       {/* STUDENT DASHBOARD PANEL */}
       {user?.role === 'Student' && (
         <div className="space-y-8">
+          <nav className="p-2 rounded-xl glass shadow-sm flex flex-wrap gap-2" aria-label="Student dashboard sections">
+            {[
+              ['overview', 'Overview'],
+              ['feedback', 'Feedback & Progress'],
+              ['submissions', 'My Submissions'],
+              ['assignments', 'Assignments'],
+              ['exams', 'Available Exams'],
+            ].map(([section, label]) => (
+              <button
+                key={section}
+                type="button"
+                onClick={() => setActiveStudentSection(section)}
+                className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+                  activeStudentSection === section
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
           {/* Top Cards row */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+          <div className={`${activeStudentSection === 'overview' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-4 gap-6`}>
             <div className="p-6 rounded-xl glass shadow-sm">
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Tests Attempted</div>
               <div className="text-4xl font-extrabold mt-2 dark:text-white">{studentAnalytics?.total_attempts || 0}</div>
@@ -380,7 +405,7 @@ export default function DashboardPage() {
 
           {/* Diagnostic Learning Gap Alerts */}
           {studentAnalytics?.learning_gaps && studentAnalytics.learning_gaps.length > 0 && (
-            <div className="p-6 rounded-xl border border-yellow-500/30 bg-yellow-500/5 shadow-sm space-y-3">
+            <div className={`${activeStudentSection === 'feedback' ? '' : 'hidden'} p-6 rounded-xl border border-yellow-500/30 bg-yellow-500/5 shadow-sm space-y-3`}>
               <div className="flex items-center gap-2 text-yellow-500 font-bold text-base">
                 <span className="text-xl">🎯</span>
                 <h3>Targeted Diagnostic Feedback: Key Conceptual Learning Gaps</h3>
@@ -407,7 +432,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div className={`${activeStudentSection === 'overview' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-3 gap-8`}>
             {/* Chart */}
             <div className="md:col-span-2 p-6 rounded-xl glass shadow-sm flex flex-col justify-between">
               <h3 className="text-lg font-bold mb-4 dark:text-white">Score Progress Over Time</h3>
@@ -459,7 +484,7 @@ export default function DashboardPage() {
           </div>
 
           {studentAnalytics?.subject_performance?.length > 0 && (
-            <div className="p-6 rounded-xl glass shadow-sm">
+            <div className={`${activeStudentSection === 'overview' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
               <h3 className="text-lg font-bold dark:text-white">Subject-Level Understanding</h3>
               <p className="text-xs text-slate-400 mb-4">Aggregated across evaluated exams and assignments.</p>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -476,7 +501,7 @@ export default function DashboardPage() {
 
           {/* Student Phase: Upload Submission Document Modal / Drawer */}
           {submittingAttemptId && (
-            <div className="p-6 rounded-xl border border-blue-500/40 bg-blue-500/5 glass space-y-4">
+            <div className={`${activeStudentSection === 'submissions' ? '' : 'hidden'} p-6 rounded-xl border border-blue-500/40 bg-blue-500/5 glass space-y-4`}>
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                   📤 Upload Submission Document for Attempt #{submittingAttemptId}
@@ -522,7 +547,7 @@ export default function DashboardPage() {
           )}
 
           {/* Student Phase: My Submissions, Marks & Diagnostic Feedback Hub */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeStudentSection === 'submissions' || activeStudentSection === 'feedback' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <h3 className="text-lg font-bold mb-1 dark:text-white">My Submissions, Marks & Diagnostic Feedback</h3>
             <p className="text-xs text-slate-400 mb-4">Review evaluated marks, conceptual mastery %, attached documents, and targeted continuous improvement notes.</p>
             {studentAnalytics?.diagnostic_feedback && (
@@ -644,7 +669,7 @@ export default function DashboardPage() {
           </div>
 
           {/* MANUAL ASSIGNMENTS SECTION */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeStudentSection === 'assignments' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <div className="flex flex-col md:flex-row justify-between md:items-center gap-2 mb-4">
               <div>
                 <h3 className="text-lg font-bold dark:text-white">Manual Assignments</h3>
@@ -707,7 +732,7 @@ export default function DashboardPage() {
           </div>
 
           {/* AUTO-GENERATED EXAMS SECTION */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeStudentSection === 'exams' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <h3 className="text-lg font-bold mb-1 dark:text-white">Auto-Generated Exams</h3>
             <p className="text-xs text-slate-400 mb-4">AI-generated timed assessments and automatic question evaluation.</p>
             <div className="overflow-x-auto">
@@ -768,8 +793,32 @@ export default function DashboardPage() {
       {/* TEACHER/ADMIN DASHBOARD PANEL */}
       {user?.role !== 'Student' && (
         <div className="space-y-8">
+          <nav className="p-2 rounded-xl glass shadow-sm flex flex-wrap gap-2" aria-label="Faculty dashboard sections">
+            {[
+              ['overview', 'Overview'],
+              ['create', 'Create Exam'],
+              ['assignments', 'Assignments'],
+              ['analytics', 'Analytics'],
+              ['submissions', 'Submissions'],
+              ['exams', 'Exam Library'],
+            ].map(([section, label]) => (
+              <button
+                key={section}
+                type="button"
+                onClick={() => setActiveFacultySection(section)}
+                className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+                  activeFacultySection === section
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
           {/* Top row cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+          <div className={`${activeFacultySection === 'overview' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-4 gap-6`}>
             <div className="p-6 rounded-xl glass shadow-sm">
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Total Exams Created</div>
               <div className="text-4xl font-extrabold mt-2 dark:text-white">{teacherAnalytics?.total_exams || 0}</div>
@@ -808,7 +857,7 @@ export default function DashboardPage() {
           </div>
 
           {/* MANUAL ASSIGNMENTS SECTION */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeFacultySection === 'assignments' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <div className="flex flex-col md:flex-row justify-between md:items-center gap-2 mb-4">
               <div>
                 <h3 className="text-lg font-bold dark:text-white">Manual Assignments</h3>
@@ -914,7 +963,7 @@ export default function DashboardPage() {
           )}
 
           {/* Setup generator and PDF upload panel */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          <div className={`${activeFacultySection === 'create' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-2 gap-8`}>
             {/* AI Generator form */}
             <div className="p-6 rounded-xl glass shadow-sm">
               <h3 className="text-lg font-bold mb-4 dark:text-white flex items-center space-x-2">
@@ -1086,7 +1135,7 @@ export default function DashboardPage() {
 
           {/* Real-Time Performance Analytics & Overdue Alerts */}
           {teacherAnalytics?.overdue_alerts && teacherAnalytics.overdue_alerts.length > 0 && (
-            <div className="p-6 rounded-xl border border-red-500/30 bg-red-500/5 shadow-sm space-y-3">
+            <div className={`${activeFacultySection === 'analytics' ? '' : 'hidden'} p-6 rounded-xl border border-red-500/30 bg-red-500/5 shadow-sm space-y-3`}>
               <div className="flex items-center gap-2 text-red-500 font-bold text-base">
                 <span className="text-xl">🚨</span>
                 <h3>Real-Time Diagnostic Alerts: Overdue / Missed Assessments</h3>
@@ -1114,7 +1163,7 @@ export default function DashboardPage() {
 
           {/* Aggregated Quality Metrics & Topic Mastery Matrix */}
           {teacherAnalytics?.class_topic_mastery && teacherAnalytics.class_topic_mastery.length > 0 && (
-            <div className="p-6 rounded-xl glass shadow-sm space-y-4">
+            <div className={`${activeFacultySection === 'analytics' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm space-y-4`}>
               <div className="flex justify-between items-center">
                 <div>
                   <h3 className="text-lg font-bold dark:text-white">Aggregated Quality Metrics: Topic Mastery & Concept Understanding</h3>
@@ -1153,7 +1202,7 @@ export default function DashboardPage() {
           )}
 
           {/* Submission Completeness & Tracking Roster */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeFacultySection === 'analytics' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <h3 className="text-lg font-bold mb-1 dark:text-white">Submission Completeness Tracking</h3>
             <p className="text-xs text-slate-400 mb-4">Monitor cohort completion rates, deadline compliance, and missing assessments.</p>
             <div className="overflow-x-auto">
@@ -1219,99 +1268,113 @@ export default function DashboardPage() {
           </div>
 
           {/* Student Submissions & AI-Driven Evaluation Roster */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeFacultySection === 'submissions' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 mb-4">
               <div>
                 <h3 className="text-lg font-bold dark:text-white">Individual Student Submissions & Evaluation Hub</h3>
                 <p className="text-xs text-slate-400">Trigger AI evaluation agent, review concept understanding %, and inspect attached documents.</p>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-400 uppercase font-semibold text-xs">
-                    <th className="py-3 px-4">Student</th>
-                    <th className="py-3 px-4">Exam</th>
-                    <th className="py-3 px-4">Submitted At</th>
-                    <th className="py-3 px-4">Attachment / Notes</th>
-                    <th className="py-3 px-4">Score</th>
-                    <th className="py-3 px-4">Concept %</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">AI Agent Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
-                  {teacherAnalytics?.submissions_roster && teacherAnalytics.submissions_roster.length > 0 ? (
-                    teacherAnalytics.submissions_roster.map((sub: any) => (
-                      <tr key={sub.attempt_id} className="hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors">
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900 dark:text-white">{sub.student_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{sub.student_email}</div>
-                        </td>
-                        <td className="py-3.5 px-4 font-semibold">{sub.exam_title}</td>
-                        <td className="py-3.5 px-4 text-xs font-mono text-slate-400">{sub.submitted_at}</td>
-                        <td className="py-3.5 px-4">
-                          {sub.attachment_filename ? (
-                            <span className="px-2 py-0.5 bg-blue-500/10 border border-blue-500/30 text-blue-400 rounded text-xs font-mono">
-                              📄 {sub.attachment_filename}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-500 italic">Direct answers</span>
-                          )}
-                          {sub.submission_notes && (
-                            <div className="text-[10px] text-slate-400 truncate max-w-[120px] mt-0.5">"{sub.submission_notes}"</div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold">
-                          {sub.score !== null ? `${sub.score}/${sub.max_marks}` : '—'}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {sub.concept_understanding_pct !== null && sub.concept_understanding_pct !== undefined ? (
-                            <span className={`px-2 py-0.5 rounded text-xs font-bold ${
-                              sub.concept_understanding_pct >= 80 ? 'bg-green-500/20 text-green-400' :
-                              sub.concept_understanding_pct >= 50 ? 'bg-yellow-500/20 text-yellow-400' :
-                              'bg-red-500/20 text-red-400'
-                            }`}>
-                              {sub.concept_understanding_pct}%
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-500">Unanalyzed</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-300">
-                            {sub.status}
+            <div className="space-y-4">
+              {teacherAnalytics?.submissions_roster && teacherAnalytics.submissions_roster.length > 0 ? (
+                teacherAnalytics.submissions_roster.map((sub: any) => {
+                  const masteryEntries = sub.topic_mastery && typeof sub.topic_mastery === 'object'
+                    ? Object.entries(sub.topic_mastery)
+                    : [];
+                  const learningGaps = sub.diagnostic_feedback?.learning_gaps || [];
+                  const attemptId = sub.attempt_id;
+                  return (
+                    <article key={`${sub.submission_type || 'exam'}-${attemptId || sub.submission_id}`} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/5 p-5 space-y-4">
+                      <div className="flex flex-col lg:flex-row justify-between gap-4">
+                        <div>
+                          <h4 className="font-bold text-slate-900 dark:text-white">{sub.student_name}</h4>
+                          <p className="text-xs text-slate-500 font-mono">{sub.student_email}</p>
+                          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 mt-2">{sub.exam_title}</p>
+                          <p className="text-xs text-slate-500">{sub.subject} · {sub.topic} · {sub.submitted_at}</p>
+                        </div>
+                        <div className="flex flex-wrap items-start gap-2 text-xs">
+                          <span className="px-2 py-1 rounded bg-slate-800 text-slate-300 font-bold uppercase">{sub.status}</span>
+                          <span className="px-2 py-1 rounded bg-blue-500/15 text-blue-400 font-bold">
+                            Score: {sub.score !== null && sub.score !== undefined ? `${sub.score}/${sub.max_marks}` : 'Pending'}
                           </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <button
-                            onClick={() => handleFacultyTriggerEvaluation(sub.attempt_id)}
-                            disabled={evaluatingAttemptId === sub.attempt_id}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-600/50 text-white rounded text-xs font-bold transition-all shadow flex items-center gap-1"
-                          >
-                            {evaluatingAttemptId === sub.attempt_id ? (
-                              <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                          <span className="px-2 py-1 rounded bg-purple-500/15 text-purple-400 font-bold">
+                            Concept: {sub.concept_understanding_pct ?? 'Pending'}{sub.concept_understanding_pct !== null && sub.concept_understanding_pct !== undefined ? '%' : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {sub.attachment_filename && (
+                        <div className="text-xs text-blue-400">📄 {sub.attachment_filename}</div>
+                      )}
+                      {sub.submission_notes && (
+                        <div className="text-xs text-slate-400">Notes: {sub.submission_notes}</div>
+                      )}
+
+                      {sub.diagnostic_feedback ? (
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                          <div className="p-4 rounded-lg bg-blue-500/5 border border-blue-500/20">
+                            <div className="text-xs uppercase font-bold text-blue-400 mb-2">Summary verdict</div>
+                            <p className="text-sm text-slate-700 dark:text-slate-200">{sub.diagnostic_feedback.summary_verdict || 'No verdict recorded.'}</p>
+                            <p className="text-xs text-slate-500 mt-3">{sub.diagnostic_feedback.targeted_feedback || 'No targeted feedback recorded.'}</p>
+                          </div>
+                          <div className="p-4 rounded-lg bg-purple-500/5 border border-purple-500/20">
+                            <div className="text-xs uppercase font-bold text-purple-400 mb-2">Topic mastery</div>
+                            {masteryEntries.length > 0 ? (
+                              <div className="space-y-2">
+                                {masteryEntries.map(([topicName, mastery]: [string, any]) => (
+                                  <div key={topicName} className="flex justify-between gap-3 text-xs">
+                                    <span className="text-slate-600 dark:text-slate-300 truncate">{topicName}</span>
+                                    <span className="font-bold text-purple-400">{mastery.percentage ?? 0}% · {mastery.mastery_level || 'Evaluated'}</span>
+                                  </div>
+                                ))}
+                              </div>
                             ) : (
-                              '🤖 Run Evaluation Agent'
+                              <p className="text-xs text-slate-500">No topic mastery recorded.</p>
                             )}
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={8} className="py-6 text-center text-slate-500 text-xs">
-                        No student submissions recorded yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                          </div>
+                          <div className="p-4 rounded-lg bg-yellow-500/5 border border-yellow-500/20">
+                            <div className="text-xs uppercase font-bold text-yellow-500 mb-2">Learning gaps</div>
+                            {learningGaps.length > 0 ? (
+                              <div className="space-y-2">
+                                {learningGaps.map((gap: any, index: number) => (
+                                  <div key={`${gap.topic}-${index}`} className="text-xs">
+                                    <div className="font-bold text-slate-700 dark:text-slate-200">{gap.topic} · {gap.severity}</div>
+                                    <div className="text-slate-500">{gap.gap_summary}</div>
+                                    <div className="text-blue-400 mt-0.5">Next: {gap.remediation_action}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-500">No learning gaps recorded.</p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-3 rounded-lg bg-yellow-500/5 border border-yellow-500/20 text-xs text-yellow-500">
+                          This submission has not been analyzed yet.
+                        </div>
+                      )}
+
+                      {attemptId && (
+                        <button
+                          onClick={() => handleFacultyTriggerEvaluation(attemptId)}
+                          disabled={evaluatingAttemptId === attemptId}
+                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-600/50 text-white rounded text-xs font-bold transition-all shadow"
+                        >
+                          {evaluatingAttemptId === attemptId ? 'Evaluating...' : 'Re-run Evaluation'}
+                        </button>
+                      )}
+                    </article>
+                  );
+                })
+              ) : (
+                <p className="py-6 text-center text-slate-500 text-xs">No student submissions recorded yet.</p>
+              )}
             </div>
           </div>
 
           {/* Exam listings breakdown */}
-          <div className="p-6 rounded-xl glass shadow-sm">
+          <div className={`${activeFacultySection === 'exams' ? '' : 'hidden'} p-6 rounded-xl glass shadow-sm`}>
             <h3 className="text-lg font-bold mb-4 dark:text-white">Active Exam Papers</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
