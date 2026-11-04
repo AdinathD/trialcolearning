@@ -69,7 +69,7 @@ export default function LandingPage() {
               Comprehensive Toolset for Modern Classrooms
             </h2>
             <p className="text-slate-600 dark:text-slate-400">
-              ExamForge AI blends standard exam components with state-of-the-art AI analytics and processing pipelines.
+              Colearning AI  blends standard exam components with state-of-the-art AI analytics and processing pipelines.
             </p>
           </div>
 
@@ -111,13 +111,6 @@ export default function LandingPage() {
             </div>
 
             {/* Feature 5 */}
-            <div className="p-8 rounded-xl glass border shadow-sm dark:border-slate-800 hover:-translate-y-2 transition-all duration-300">
-              <div className="text-4xl mb-4">🏆</div>
-              <h3 className="text-xl font-bold mb-2 dark:text-white">XP & Achievement Badges</h3>
-              <p className="text-slate-600 dark:text-slate-400 text-sm">
-                Motivate student groups with automated topic badges, score multipliers, and global/topic level leaderboards.
-              </p>
-            </div>
 
             {/* Feature 6 */}
             <div className="p-8 rounded-xl glass border shadow-sm dark:border-slate-800 hover:-translate-y-2 transition-all duration-300">
@@ -198,7 +191,7 @@ export default function LandingPage() {
       {/* Footer */}
       <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-darkPanel/20 py-8 px-6 text-center text-slate-500 text-sm">
         <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
-          <div>⚡ ExamForge AI, Inc. © 2026. All rights reserved.</div>
+          <div>⚡ Colearning AI, Inc. © 2026. All rights reserved.</div>
           <div className="flex space-x-6">
             <a href="#" className="hover:text-slate-400">Privacy Policy</a>
             <a href="#" className="hover:text-slate-400">Terms of Service</a>

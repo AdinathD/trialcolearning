@@ -40,7 +40,7 @@ export default function PricingPage() {
           Supercharge Your Learning
         </h1>
         <p className="text-slate-600 dark:text-slate-400 max-w-xl mx-auto text-lg">
-          Upgrade to ExamForge AI Pro to unlock advanced AI capabilities, adaptive difficulty, and personalized study plans.
+          Upgrade to AI-colearning Pro to unlock advanced AI capabilities, adaptive difficulty, and personalized study plans.
         </p>
       </div>
 

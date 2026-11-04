@@ -6,6 +6,7 @@ import api from '../../../services/api';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
 import { exportToPDF } from '../../../utils/pdfExport';
+import { normalizeTopicMasteryEntries } from '../../../lib/utils';
 
 export default function ExamResultPage() {
   const router = useRouter();
@@ -101,6 +102,11 @@ export default function ExamResultPage() {
         <p className="text-base text-slate-700 dark:text-slate-300 max-w-xl mx-auto font-medium">
           "{attempt.feedback}"
         </p>
+        {attempt.evaluation_metadata?.mastery_analysis?.provisional && (
+          <div className="mt-4 max-w-xl mx-auto p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-xs text-yellow-500">
+            Provisional evaluation: the AI provider was unavailable. Percentages and learning-gap signals are based on score heuristics and require faculty review; they are not confirmed diagnoses.
+          </div>
+        )}
 
         {/* Concept Understanding and Topic Mastery Summary */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 text-left max-w-2xl mx-auto">
@@ -119,8 +125,8 @@ export default function ExamResultPage() {
           <div className="p-4 rounded-lg bg-purple-500/10 border border-purple-500/20">
             <div className="text-xs font-bold text-purple-400 uppercase">Topic Mastery Status</div>
             <div className="text-sm font-semibold text-purple-300 mt-1">
-              {attempt.topic_mastery ? (
-                Object.entries(attempt.topic_mastery).map(([t, val]: [string, any]) => (
+              {normalizeTopicMasteryEntries(attempt.topic_mastery).length > 0 ? (
+                normalizeTopicMasteryEntries(attempt.topic_mastery).map(([t, val]: [string, any]) => (
                   <div key={t} className="flex justify-between items-center text-xs py-0.5">
                     <span className="truncate max-w-[140px] text-slate-300">{t}</span>
                     <span className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
@@ -143,7 +149,7 @@ export default function ExamResultPage() {
         {attempt.diagnostic_feedback?.learning_gaps && attempt.diagnostic_feedback.learning_gaps.length > 0 && (
           <div className="mt-6 text-left max-w-2xl mx-auto space-y-2">
             <div className="text-xs font-bold text-red-400 uppercase flex items-center gap-1.5">
-              <span>⚠️</span> Identified Learning Gaps & Continuous Improvement Steps:
+              <span>⚠️</span> {attempt.evaluation_metadata?.mastery_analysis?.provisional ? 'Score-Based Signals for Review' : 'Identified Learning Gaps & Continuous Improvement Steps'}:
             </div>
             {attempt.diagnostic_feedback.learning_gaps.map((gap: any, i: number) => (
               <div key={i} className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-xs space-y-1">

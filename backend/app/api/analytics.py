@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import Dict, Any, List
+import datetime
 
 from app.database.session import get_db
 from app.models.models import (
@@ -12,11 +13,43 @@ from app.models.models import (
     Question,
     AnswerSubmission,
     User,
-    Leaderboard,
 )
 from app.api import deps
+from app.ai.llm import normalize_topic_mastery_payload
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
+
+
+def _topic_mastery_scores(topic_value: Any) -> tuple[float, float]:
+    """Return earned and possible scores from current and legacy mastery payloads."""
+    if not isinstance(topic_value, dict):
+        return 0.0, 0.0
+
+    normalized_value = normalize_topic_mastery_payload({"topic": topic_value}).get("topic", {})
+    earned = normalized_value.get("earned_score")
+    total = normalized_value.get("total_score")
+    if earned is None or total is None:
+        earned = normalized_value.get("earned")
+        total = normalized_value.get("total")
+
+    try:
+        earned_value = float(earned) if earned is not None else None
+        total_value = float(total) if total is not None else None
+    except (TypeError, ValueError):
+        earned_value = total_value = None
+
+    if earned_value is not None and total_value is not None and total_value > 0:
+        return earned_value, total_value
+
+    try:
+        percentage = float(normalized_value.get("percentage"))
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+
+    if 0.0 <= percentage <= 100.0:
+        return percentage, 100.0
+    return 0.0, 0.0
+
 
 @router.get("/student", response_model=Dict[str, Any])
 def get_student_analytics(
@@ -53,7 +86,12 @@ def get_student_analytics(
     # 2. Score History (chronological)
     score_history = []
     history_attempts = [a for a in attempts if a.score is not None]
-    for idx, att in enumerate(sorted(history_attempts, key=lambda x: x.started_at)):
+    for idx, att in enumerate(
+        sorted(
+            history_attempts,
+            key=lambda x: x.started_at or x.submitted_at or datetime.datetime.min,
+        )
+    ):
         exam = db.query(Exam).filter(Exam.id == att.exam_id).first()
         score_history.append({
             "attempt_number": idx + 1,
@@ -61,7 +99,10 @@ def get_student_analytics(
             "score": att.score,
             "max_marks": exam.max_marks if exam else 100.0,
             "percentage": (att.score / exam.max_marks * 100) if exam and exam.max_marks > 0 else 0.0,
-            "date": att.submitted_at.strftime("%Y-%m-%d")
+            "date": (
+                (att.submitted_at or att.started_at or datetime.datetime.min)
+                .strftime("%Y-%m-%d")
+            )
         })
 
     # 3. Topic-wise Performance
@@ -105,18 +146,17 @@ def get_student_analytics(
     if not weak_topics:
         recommendations.append("Excellent performance overall! Try raising the difficulty to 'Hard' on your favorite subjects.")
 
-    # Leaderboard position
-    leaderboard = db.query(Leaderboard).filter(Leaderboard.user_id == current_user.id).all()
-    total_xp = sum(item.xp_points for item in leaderboard)
-    badges = list(set([badge for item in leaderboard if item.badges for badge in item.badges]))
-
     # Student submission records with feedback, attachments, and concept understanding %
     my_submissions = []
     concept_pcts = []
     latest_diagnostic_feedback = None
     all_learning_gaps = []
 
-    for att in sorted(attempts, key=lambda x: x.submitted_at or x.started_at, reverse=True):
+    for att in sorted(
+        attempts,
+        key=lambda x: x.submitted_at or x.started_at or datetime.datetime.min,
+        reverse=True,
+    ):
         exam = db.query(Exam).filter(Exam.id == att.exam_id).first()
         if att.concept_understanding_pct is not None:
             concept_pcts.append(att.concept_understanding_pct)
@@ -135,7 +175,7 @@ def get_student_analytics(
             "max_marks": exam.max_marks if exam else 100.0,
             "percentage": round((att.score / exam.max_marks * 100) if exam and exam.max_marks > 0 else 0.0, 1),
             "concept_understanding_pct": att.concept_understanding_pct,
-            "topic_mastery": att.topic_mastery,
+            "topic_mastery": normalize_topic_mastery_payload(att.topic_mastery),
             "feedback": att.feedback,
             "diagnostic_feedback": att.diagnostic_feedback,
             "evaluation_metadata": att.evaluation_metadata,
@@ -146,7 +186,11 @@ def get_student_analytics(
         })
 
     assignment_records = []
-    for submission in sorted(assignment_submissions, key=lambda item: item.submitted_at, reverse=True):
+    for submission in sorted(
+        assignment_submissions,
+        key=lambda item: item.submitted_at or datetime.datetime.min,
+        reverse=True,
+    ):
         assignment = submission.assignment
         if submission.concept_understanding_pct is not None:
             concept_pcts.append(submission.concept_understanding_pct)
@@ -165,10 +209,14 @@ def get_student_analytics(
             "percentage": round((submission.score / assignment.max_marks * 100) if submission.score is not None and assignment.max_marks > 0 else 0.0, 1),
             "concept_understanding_pct": submission.concept_understanding_pct,
             "feedback": submission.feedback,
-            "topic_mastery": submission.topic_mastery,
+            "topic_mastery": normalize_topic_mastery_payload(submission.topic_mastery),
             "diagnostic_feedback": submission.diagnostic_feedback,
             "status": submission.status,
-            "submitted_at": submission.submitted_at.strftime("%Y-%m-%d %H:%M"),
+            "submitted_at": (
+                submission.submitted_at.strftime("%Y-%m-%d %H:%M")
+                if submission.submitted_at
+                else "Pending"
+            ),
             "evaluation_metadata": submission.evaluation_metadata,
         })
 
@@ -198,8 +246,6 @@ def get_student_analytics(
         "total_attempts": total_attempts,
         "average_score": round(avg_score, 2),
         "concept_understanding_pct": avg_concept_understanding,
-        "total_xp": total_xp,
-        "badges": badges,
         "topic_performance": topic_performance,
         "subject_performance": subject_performance,
         "score_history": score_history,
@@ -274,19 +320,21 @@ def get_teacher_analytics(
     topic_aggregates: Dict[str, Dict[str, float]] = {}
     for a in completed_attempts:
         if a.topic_mastery:
-            for top_name, top_val in a.topic_mastery.items():
+            for top_name, top_val in normalize_topic_mastery_payload(a.topic_mastery).items():
                 if top_name not in topic_aggregates:
                     topic_aggregates[top_name] = {"earned": 0.0, "total": 0.0, "student_count": 0}
-                topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
-                topic_aggregates[top_name]["total"] += top_val.get("total_score", 0.0)
+                earned, total = _topic_mastery_scores(top_val)
+                topic_aggregates[top_name]["earned"] += earned
+                topic_aggregates[top_name]["total"] += total
                 topic_aggregates[top_name]["student_count"] += 1
     for submission in assignment_submissions:
         if submission.topic_mastery:
-            for top_name, top_val in submission.topic_mastery.items():
+            for top_name, top_val in normalize_topic_mastery_payload(submission.topic_mastery).items():
                 if top_name not in topic_aggregates:
                     topic_aggregates[top_name] = {"earned": 0.0, "total": 0.0, "student_count": 0}
-                topic_aggregates[top_name]["earned"] += top_val.get("earned_score", 0.0)
-                topic_aggregates[top_name]["total"] += top_val.get("total_score", 0.0)
+                earned, total = _topic_mastery_scores(top_val)
+                topic_aggregates[top_name]["earned"] += earned
+                topic_aggregates[top_name]["total"] += total
                 topic_aggregates[top_name]["student_count"] += 1
 
     subject_aggregates: Dict[str, Dict[str, float]] = {}
@@ -439,11 +487,16 @@ def get_teacher_analytics(
                 "score": submission.score,
                 "max_marks": assignment.max_marks,
                 "concept_understanding_pct": submission.concept_understanding_pct,
-                "topic_mastery": submission.topic_mastery,
+                "topic_mastery": normalize_topic_mastery_payload(submission.topic_mastery),
                 "diagnostic_feedback": submission.diagnostic_feedback,
+                "evaluation_metadata": submission.evaluation_metadata,
                 "submission_notes": None,
                 "status": submission.status,
-                "submitted_at": submission.submitted_at.strftime("%Y-%m-%d %H:%M"),
+                "submitted_at": (
+                    submission.submitted_at.strftime("%Y-%m-%d %H:%M")
+                    if submission.submitted_at
+                    else "Pending"
+                ),
             })
 
     # Detailed Submissions Roster with 1-click re-evaluation & student profile diagnostics
@@ -462,7 +515,7 @@ def get_teacher_analytics(
             "score": att.score,
             "max_marks": exam_ref.max_marks if exam_ref else 100.0,
             "concept_understanding_pct": att.concept_understanding_pct,
-            "topic_mastery": att.topic_mastery,
+            "topic_mastery": normalize_topic_mastery_payload(att.topic_mastery),
             "diagnostic_feedback": att.diagnostic_feedback,
             "evaluation_metadata": att.evaluation_metadata,
             "attachment_filename": att.attachment_filename,
@@ -486,27 +539,3 @@ def get_teacher_analytics(
         "submissions_roster": sorted(submissions_roster, key=lambda x: x["submitted_at"], reverse=True),
         "overdue_alerts": overdue_alerts
     }
-
-@router.get("/leaderboard", response_model=List[Dict[str, Any]])
-def get_global_leaderboard(
-    topic: str = "Global",
-    db: Session = Depends(get_db),
-    current_user: User = Depends(deps.get_current_user)
-):
-    """
-    Retrieves leaderboard ranking for display.
-    """
-    entries = db.query(Leaderboard).filter(Leaderboard.topic == topic).order_by(Leaderboard.xp_points.desc()).limit(20).all()
-    
-    res = []
-    for idx, entry in enumerate(entries):
-        user = db.query(User).filter(User.id == entry.user_id).first()
-        res.append({
-            "rank": idx + 1,
-            "user_id": entry.user_id,
-            "full_name": user.full_name if user else "Unknown User",
-            "xp_points": entry.xp_points,
-            "accuracy": round(entry.accuracy * 100, 2),
-            "badges": entry.badges or []
-        })
-    return res

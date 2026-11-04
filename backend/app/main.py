@@ -111,7 +111,7 @@ def seed_database():
             teacher = User(
                 email="teacher@example.com",
                 hashed_password=security.get_password_hash("password123"),
-                full_name="Dr. Sarah Teacher",
+                full_name="Dr.A.n Teacher",
                 role="Teacher"
             )
             # Create admin

@@ -91,9 +91,16 @@ def _evaluation_metadata(source: str, model: Optional[str] = None, error: Option
         "source": source,
         "model": model,
         "fallback_used": source == "deterministic_fallback",
+        "provisional": source == "deterministic_fallback",
     }
     if error:
         metadata["error"] = error
+    if source == "deterministic_fallback":
+        metadata.update({
+            "diagnostic_basis": "score-derived heuristic",
+            "learning_gaps_are_inferred": True,
+            "review_required": True,
+        })
     return metadata
 
 
@@ -261,8 +268,8 @@ def evaluate_subjective_answer_ai(question_text: str, model_answer: str, student
     is_correct = score >= 0.6
     missing_terms = sorted(reference_tokens - answer_tokens)[:8]
     feedback = (
-        "AI evaluation was unavailable. A provisional similarity score was calculated "
-        "and faculty review is required before this result is treated as final."
+        "AI evaluation was unavailable. This provisional score is based on reference-answer "
+        "similarity only and is not a validated assessment of understanding. Faculty review is required."
     )
     return {
         "score": score,
@@ -300,16 +307,60 @@ class MasteryAnalysisResult(BaseModel):
     summary_verdict: str = Field(description="Concise summary assessment statement")
 
 
+def normalize_topic_mastery_payload(payload: Any) -> Dict[str, Dict[str, Any]]:
+    """Normalize mastery payloads produced by current and legacy evaluators."""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return {}
+    if isinstance(payload, list):
+        entries = {
+            item.get("topic", "General Concept"): item
+            for item in payload
+            if isinstance(item, dict)
+        }
+    elif isinstance(payload, dict):
+        entries = payload
+    else:
+        return {}
+
+    normalized: Dict[str, Dict[str, Any]] = {}
+    aliases = {
+        "earned_score": ("earned_score", "earned_score_val", "earned"),
+        "total_score": ("total_score", "total_score_val", "total"),
+        "percentage": ("percentage", "percentage_val"),
+        "mastery_level": ("mastery_level", "mastery_level_val"),
+        "missing_concepts": ("missing_concepts", "missing_concepts_val"),
+        "strengths": ("strengths", "strengths_val"),
+    }
+    for topic, value in entries.items():
+        if not isinstance(value, dict):
+            continue
+        item: Dict[str, Any] = {}
+        for canonical_key, candidate_keys in aliases.items():
+            for candidate_key in candidate_keys:
+                if candidate_key in value:
+                    item[canonical_key] = value[candidate_key]
+                    break
+        for key, item_value in value.items():
+            if key not in {candidate for candidates in aliases.values() for candidate in candidates}:
+                item[key] = item_value
+        if "percentage" not in item:
+            try:
+                earned = float(item.get("earned_score", 0))
+                total = float(item.get("total_score", 0))
+                if total > 0:
+                    item["percentage"] = round(earned / total * 100, 1)
+            except (TypeError, ValueError):
+                pass
+        normalized[str(topic)] = item
+    return normalized
+
+
 def _mastery_result_payload(result: MasteryAnalysisResult) -> Dict[str, Any]:
     payload = result.model_dump()
-    payload["topic_mastery"] = {
-        item["topic"]: {
-            key: value
-            for key, value in item.items()
-            if key != "topic"
-        }
-        for item in payload["topic_mastery"]
-    }
+    payload["topic_mastery"] = normalize_topic_mastery_payload(payload["topic_mastery"])
     return payload
 
 
@@ -427,29 +478,37 @@ def analyze_submission_mastery_ai(
     for t_name, stat in topic_map.items():
         pct = round((stat["earned"] / stat["total"] * 100.0) if stat["total"] > 0 else 0.0, 1)
         total_pct_sum += pct
+        missing_terms = [
+            str(term).strip()
+            for item in submission_data
+            if item.get("topic", "General Concept") == t_name
+            for term in item.get("key_missing_terms", [])
+            if str(term).strip()
+        ]
+        missing_terms = list(dict.fromkeys(missing_terms))
         if pct >= 80.0:
             level = "Mastered"
             missing = []
             strengths = ["Strong foundational recall and accurate problem formulation"]
         elif pct >= 50.0:
             level = "Developing"
-            missing = ["Edge-case handling", "Core theoretical subtleties"]
+            missing = missing_terms or ["Edge-case handling", "Core theoretical subtleties"]
             strengths = ["Basic definitions and structure understood"]
             learning_gaps.append({
-                "topic": t_name,
+                "topic": ", ".join(missing_terms) if missing_terms else t_name,
                 "severity": "Medium",
-                "gap_summary": f"Incomplete grasp of intermediate {t_name} concepts ({pct}% mastery).",
-                "remediation_action": f"Review {t_name} lecture notes and complete targeted drill exercises."
+                "gap_summary": f"Score-based signal for possible difficulty with {t_name} ({pct}% mastery); this is not a confirmed diagnosis.",
+                "remediation_action": f"Review {t_name} materials and complete targeted practice; confirm with faculty feedback."
             })
         else:
             level = "Critical Gap"
-            missing = ["Fundamental definitions", "System mechanics", "Analytical application"]
+            missing = missing_terms or ["Fundamental definitions", "System mechanics", "Analytical application"]
             strengths = ["Initial attempt made"]
             learning_gaps.append({
-                "topic": t_name,
+                "topic": ", ".join(missing_terms) if missing_terms else t_name,
                 "severity": "High",
-                "gap_summary": f"Critical deficiency detected in {t_name} ({pct}% mastery).",
-                "remediation_action": f"Schedule faculty office hours or guided diagnostic review for {t_name}."
+                "gap_summary": f"Low score suggests {t_name} may need review ({pct}% mastery); this is not a confirmed diagnosis.",
+                "remediation_action": f"Review {t_name} fundamentals and request faculty confirmation before treating this as a learning gap."
             })
 
         topic_mastery[t_name] = {
@@ -476,7 +535,10 @@ def analyze_submission_mastery_ai(
         "learning_gaps": learning_gaps,
         "targeted_feedback": feedback,
         "summary_verdict": f"{overall_concept_pct}% Concept Comprehension ({'Proficient' if overall_concept_pct >= 80 else 'Developing' if overall_concept_pct >= 50 else 'Needs Attention'})",
-        "evaluation_metadata": _evaluation_metadata("deterministic_fallback", error=provider_error),
+        "evaluation_metadata": {
+            **_evaluation_metadata("deterministic_fallback", error=provider_error),
+            "diagnostic_basis": "topic score thresholds and rubric heuristics",
+        },
     }
 
 

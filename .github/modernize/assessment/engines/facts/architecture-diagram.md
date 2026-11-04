@@ -80,7 +80,7 @@ flowchart TD
 
 ### Data Storage and External Services
 
-The MySQL database is the source of truth for users, exams, questions, attempts, answers, assignments, submissions, mastery results, diagnostic feedback, and leaderboard records. Uploaded documents and submission files are stored on local disk. RAG chunks and optional embeddings are serialized to `backend/uploads/vector_index.json`. Gemini is the primary AI provider when configured; OpenAI is an optional fallback. Stripe is used by the subscription endpoints, while score updates use an in-process WebSocket manager.
+The MySQL database is the source of truth for users, exams, questions, attempts, answers, assignments, submissions, mastery results, and diagnostic feedback. Uploaded documents and submission files are stored on local disk. RAG chunks and optional embeddings are serialized to `backend/uploads/vector_index.json`. Gemini is the primary AI provider when configured; OpenAI is an optional fallback. Stripe is used by the subscription endpoints, while score updates use an in-process WebSocket manager.
 
 ### Key Architectural Decisions
 
@@ -109,7 +109,6 @@ flowchart LR
         cRAGRouter["RAG Router"]
         cLLM["AI LLM Module"]
         cCodeEval["Code Evaluator"]
-        cLeaderboard["Leaderboard Updater"]
     end
     subgraph cData["Data Access"]
         cDeps["Role Dependencies"]
@@ -145,7 +144,6 @@ flowchart LR
     cExamRouter -->|"generates and evaluates"| cLLM
     cAssignmentRouter -->|"evaluates"| cLLM
     cExamRouter -->|"runs code tests"| cCodeEval
-    cExamRouter -->|"updates points"| cLeaderboard
     cExamRouter -->|"broadcasts score"| cWebSocket
     cRAGRouter -->|"extracts files"| cFiles
     cRAGRouter -->|"indexes and searches"| cIndex
@@ -167,7 +165,7 @@ flowchart LR
 | `StudyPlanPage` | Presentation | React page | Requests and displays personalized study plans |
 | `api.ts` | Presentation | Axios client | Adds the JWT token and handles unauthorized responses |
 | `auth.py` | Business Logic | FastAPI router | Registration, login, current-user response, and token issuance |
-| `exams.py` | Business Logic | FastAPI router | Exam CRUD, attempts, grading, evaluation, uploads, and leaderboard updates |
+| `exams.py` | Business Logic | FastAPI router | Exam CRUD, attempts, grading, evaluation, and uploads |
 | `assignments.py` | Business Logic | FastAPI router | Assignment creation, listing, submission, and AI evaluation |
 | `analytics.py` | Business Logic | FastAPI router | Student progress, faculty aggregates, mastery, completeness, and overdue alerts |
 | `rag.py` | Business Logic | FastAPI router | Document upload, indexing, retrieval, and context-aware exam generation |
@@ -209,7 +207,6 @@ flowchart LR
 | `submit_exam_attempt` | `backend/app/api/exams.py` | Grades objective answers, evaluates theory answers, stores answer records, calculates the total, and runs mastery analysis |
 | `get_exam_attempt` | `backend/app/api/exams.py` | Returns an attempt subject to student ownership or faculty authorization |
 | `evaluate_submission_faculty` | `backend/app/api/exams.py` | Re-evaluates a submitted attempt and refreshes mastery and diagnostics |
-| `update_leaderboard_for_submission` | `backend/app/api/exams.py` | Updates XP, accuracy, and badges using the final score |
 | `broadcast_score_update` | `backend/app/api/exams.py` | Sends a score event to connected live-exam clients |
 
 ### AI generation and evaluation
@@ -236,7 +233,6 @@ flowchart LR
 | `list_teacher_assignment_submissions` | `backend/app/api/assignments.py` | Returns faculty-visible assignment submissions |
 | `get_student_analytics` | `backend/app/api/analytics.py` | Aggregates scores, history, weak topics, subject performance, feedback, and submissions |
 | `get_teacher_analytics` | `backend/app/api/analytics.py` | Aggregates class metrics, topic mastery, completeness, overdue alerts, and submission roster |
-| `get_global_leaderboard` | `backend/app/api/analytics.py` | Returns leaderboard records |
 
 ### RAG and document processing
 
@@ -296,7 +292,7 @@ flowchart LR
 
 ## Working and Verification Notes
 
-The score and mastery values are data-backed. Objective scores are calculated from stored question marks and submitted answers. Theory scores come from the configured AI provider or the deterministic similarity fallback. Topic mastery is calculated from each topic's earned and total marks, while subject metrics and learning gaps are aggregated from persisted attempt and assignment records.
+The score and mastery values are data-backed. Objective scores are calculated from stored question marks and submitted answers. Theory scores come from the configured AI provider or the deterministic similarity fallback. Topic mastery is calculated from each topic's earned and total marks, while subject metrics and learning-gap signals are aggregated from persisted attempt and assignment records. Fallback records are explicitly marked provisional, identify their score-derived heuristic basis, and require faculty review; their generic inferred signals must not be treated as confirmed student-specific diagnoses.
 
 The frontend build has been validated with `npm run build`, and backend modules have been validated with Python compilation. The build still reports an unrelated warning that the installed `debug` dependency cannot resolve `supports-color`; this warning does not prevent the application from building.
 

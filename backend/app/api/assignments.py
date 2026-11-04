@@ -4,7 +4,11 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.ai.llm import analyze_submission_mastery_ai, evaluate_subjective_answer_ai
+from app.ai.llm import (
+    analyze_submission_mastery_ai,
+    evaluate_subjective_answer_ai,
+    normalize_topic_mastery_payload,
+)
 from app.api import deps
 from app.database.session import get_db
 from app.models.models import Assignment, AssignmentSubmission, User
@@ -160,6 +164,7 @@ def submit_assignment(
             "marks": assignment.max_marks,
             "score_earned": score,
             "is_correct": bool(evaluation.get("is_correct", False)),
+            "key_missing_terms": evaluation.get("key_missing_terms", []),
             "submitted_answer": submission.answer_text,
             "bloom_level": "Apply",
             "feedback": evaluation.get("feedback", ""),
@@ -167,17 +172,49 @@ def submit_assignment(
         overall_score=score,
         max_marks=assignment.max_marks,
     )
+    missing_terms = [
+        str(term).strip()
+        for term in evaluation.get("key_missing_terms", [])
+        if str(term).strip()
+    ]
+    missing_terms = list(dict.fromkeys(missing_terms))
+    learning_gaps = analysis.get("learning_gaps", [])
+    if score_ratio >= 1.0:
+        learning_gaps = []
+    elif missing_terms:
+        gap_topic = ", ".join(missing_terms)
+        learning_gaps = [
+            {
+                **gap,
+                "topic": gap_topic,
+                "gap_summary": (
+                    f"Important concepts missing from the response: {gap_topic}."
+                ),
+                "remediation_action": (
+                    f"Review and practice these concepts: {gap_topic}."
+                ),
+            }
+            for gap in learning_gaps[:1]
+        ]
+        if not learning_gaps:
+            learning_gaps = [{
+                "topic": gap_topic,
+                "severity": "High" if score_ratio < 0.5 else "Medium",
+                "gap_summary": f"Important concepts missing from the response: {gap_topic}.",
+                "remediation_action": f"Review and practice these concepts: {gap_topic}.",
+            }]
     submission.submitted_at = datetime.datetime.utcnow()
     submission.status = "Evaluated"
     submission.score = score
     submission.concept_understanding_pct = analysis.get("concept_understanding_pct", score_ratio * 100)
     submission.feedback = evaluation.get("feedback", analysis.get("targeted_feedback", ""))
-    submission.topic_mastery = analysis.get("topic_mastery", {})
+    submission.topic_mastery = normalize_topic_mastery_payload(analysis.get("topic_mastery", {}))
     submission.diagnostic_feedback = {
         "summary_verdict": analysis.get("summary_verdict", ""),
-        "learning_gaps": analysis.get("learning_gaps", []),
+        "learning_gaps": learning_gaps,
         "targeted_feedback": analysis.get("targeted_feedback", ""),
         "key_missing_terms": evaluation.get("key_missing_terms", []),
+        "evaluation_status": analysis.get("evaluation_metadata"),
     }
     submission.evaluation_metadata = {
         "answer_evaluation": evaluation.get("evaluation_metadata"),

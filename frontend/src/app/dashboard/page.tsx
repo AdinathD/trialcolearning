@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../services/api';
+import { normalizeTopicMasteryEntries } from '../../lib/utils';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 export default function DashboardPage() {
@@ -372,7 +373,7 @@ export default function DashboardPage() {
           </nav>
 
           {/* Top Cards row */}
-          <div className={`${activeStudentSection === 'overview' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-4 gap-6`}>
+          <div className={`${activeStudentSection === 'overview' ? '' : 'hidden'} grid grid-cols-1 md:grid-cols-2 gap-6`}>
             <div className="p-6 rounded-xl glass shadow-sm">
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Tests Attempted</div>
               <div className="text-4xl font-extrabold mt-2 dark:text-white">{studentAnalytics?.total_attempts || 0}</div>
@@ -381,24 +382,6 @@ export default function DashboardPage() {
               <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Avg. Concept Understanding</div>
               <div className="text-4xl font-extrabold mt-2 text-blue-500">
                 {studentAnalytics?.concept_understanding_pct ?? studentAnalytics?.average_score ?? 0}%
-              </div>
-            </div>
-            <div className="p-6 rounded-xl glass shadow-sm">
-              <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Total earned XP</div>
-              <div className="text-4xl font-extrabold mt-2 text-purple-500">{studentAnalytics?.total_xp || 0} XP</div>
-            </div>
-            <div className="p-6 rounded-xl glass shadow-sm">
-              <div className="text-xs uppercase tracking-wider font-bold text-slate-400">Earned Badges</div>
-              <div className="flex flex-wrap gap-1 mt-2">
-                {studentAnalytics?.badges && studentAnalytics.badges.length > 0 ? (
-                  studentAnalytics.badges.map((badge: string, i: number) => (
-                    <span key={i} className="text-xs bg-purple-500/20 text-purple-400 border border-purple-500/30 px-2 py-0.5 rounded font-bold">
-                      🏆 {badge}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-xs text-slate-500">None yet</span>
-                )}
               </div>
             </div>
           </div>
@@ -1278,9 +1261,7 @@ export default function DashboardPage() {
             <div className="space-y-4">
               {teacherAnalytics?.submissions_roster && teacherAnalytics.submissions_roster.length > 0 ? (
                 teacherAnalytics.submissions_roster.map((sub: any) => {
-                  const masteryEntries = sub.topic_mastery && typeof sub.topic_mastery === 'object'
-                    ? Object.entries(sub.topic_mastery)
-                    : [];
+                  const masteryEntries = normalizeTopicMasteryEntries(sub.topic_mastery);
                   const learningGaps = sub.diagnostic_feedback?.learning_gaps || [];
                   const attemptId = sub.attempt_id;
                   return (
@@ -1300,6 +1281,11 @@ export default function DashboardPage() {
                           <span className="px-2 py-1 rounded bg-purple-500/15 text-purple-400 font-bold">
                             Concept: {sub.concept_understanding_pct ?? 'Pending'}{sub.concept_understanding_pct !== null && sub.concept_understanding_pct !== undefined ? '%' : ''}
                           </span>
+                          {sub.evaluation_metadata?.mastery_analysis?.provisional && (
+                            <span className="px-2 py-1 rounded bg-yellow-500/15 text-yellow-500 font-bold">
+                              Provisional
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1312,6 +1298,11 @@ export default function DashboardPage() {
 
                       {sub.diagnostic_feedback ? (
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                          {sub.evaluation_metadata?.mastery_analysis?.provisional && (
+                            <div className="lg:col-span-3 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-xs text-yellow-500">
+                              AI provider unavailable. Mastery and learning-gap values are score-based heuristic signals, not confirmed student-specific diagnoses. Faculty review is required.
+                            </div>
+                          )}
                           <div className="p-4 rounded-lg bg-blue-500/5 border border-blue-500/20">
                             <div className="text-xs uppercase font-bold text-blue-400 mb-2">Summary verdict</div>
                             <p className="text-sm text-slate-700 dark:text-slate-200">{sub.diagnostic_feedback.summary_verdict || 'No verdict recorded.'}</p>

@@ -4,9 +4,14 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from app.database.session import get_db
-from app.models.models import Exam, Question, ExamAttempt, AnswerSubmission, User, Leaderboard
+from app.models.models import Exam, Question, ExamAttempt, AnswerSubmission, User
 from app.schemas.schemas import ExamCreate, ExamOut, ExamGenerateRequest, ExamSubmitRequest, ExamAttemptOut
-from app.ai.llm import generate_exam_ai, evaluate_subjective_answer_ai, analyze_submission_mastery_ai
+from app.ai.llm import (
+    analyze_submission_mastery_ai,
+    evaluate_subjective_answer_ai,
+    generate_exam_ai,
+    normalize_topic_mastery_payload,
+)
 from app.utils.code_evaluator import execute_code_safely, get_mock_test_cases
 from app.api import deps
 from app.api.ws import manager
@@ -214,6 +219,7 @@ def get_exam_attempt(
     # Students can only view their own attempts; Teachers/Admins can view all
     if current_user.role == "Student" and attempt.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to view this attempt")
+    attempt.topic_mastery = normalize_topic_mastery_payload(attempt.topic_mastery)
     return attempt
 
 @router.post("/attempts/{attempt_id}/upload-submission", response_model=ExamAttemptOut)
@@ -306,6 +312,7 @@ def evaluate_submission_faculty(
             "marks": q.marks,
             "score_earned": score_earned,
             "is_correct": is_corr,
+            "key_missing_terms": eval_res.get("key_missing_terms", []) if q.type == "Theory" else [],
             "submitted_answer": submitted_txt,
             "bloom_level": q.bloom_level,
             "feedback": user_ans.ai_feedback if user_ans else None
@@ -322,11 +329,12 @@ def evaluate_submission_faculty(
     
     attempt.score = total_score
     attempt.concept_understanding_pct = ai_analysis.get("concept_understanding_pct", 0.0)
-    attempt.topic_mastery = ai_analysis.get("topic_mastery", {})
+    attempt.topic_mastery = normalize_topic_mastery_payload(ai_analysis.get("topic_mastery", {}))
     attempt.diagnostic_feedback = {
         "summary_verdict": ai_analysis.get("summary_verdict", ""),
         "learning_gaps": ai_analysis.get("learning_gaps", []),
         "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
+        "evaluation_status": ai_analysis.get("evaluation_metadata"),
     }
     attempt.evaluation_metadata = {
         "answer_evaluations": [
@@ -429,6 +437,7 @@ def submit_exam_attempt(
             "max_marks": q.marks,
             "score": score_earned,
             "is_correct": is_correct,
+            "key_missing_terms": eval_res.get("key_missing_terms", []) if q.type == "Theory" else [],
             "feedback": ai_feedback
         }
 
@@ -454,6 +463,7 @@ def submit_exam_attempt(
             "marks": q.marks,
             "score_earned": ev.get("score", 0.0),
             "is_correct": ev.get("is_correct", False),
+            "key_missing_terms": ev.get("key_missing_terms", []),
             "submitted_answer": answers_map.get(q_id, ""),
             "bloom_level": q.bloom_level,
             "feedback": ev.get("feedback")
@@ -468,11 +478,12 @@ def submit_exam_attempt(
     )
 
     attempt.concept_understanding_pct = ai_analysis.get("concept_understanding_pct", 0.0)
-    attempt.topic_mastery = ai_analysis.get("topic_mastery", {})
+    attempt.topic_mastery = normalize_topic_mastery_payload(ai_analysis.get("topic_mastery", {}))
     attempt.diagnostic_feedback = {
         "summary_verdict": ai_analysis.get("summary_verdict", ""),
         "learning_gaps": ai_analysis.get("learning_gaps", []),
         "targeted_feedback": ai_analysis.get("targeted_feedback", ""),
+        "evaluation_status": ai_analysis.get("evaluation_metadata"),
     }
     attempt.evaluation_metadata = {
         "answer_evaluations": [
@@ -490,53 +501,7 @@ def submit_exam_attempt(
     db.commit()
     db.refresh(attempt)
     
-    # Update Leaderboard rankings and award XP/badges
-    update_leaderboard_for_submission(current_user.id, exam.topic, attempt.score, exam.max_marks, db)
-    
     # Trigger Live WebSocket Broadcast
     background_tasks.add_task(broadcast_score_update, exam.id, current_user.full_name, attempt.score, exam.max_marks)
     
     return attempt
-
-
-def update_leaderboard_for_submission(user_id: int, topic: str, score: float, max_marks: float, db: Session):
-    """
-    Increments student XP, logs badges, and tracks stats on the leaderboard.
-    """
-    accuracy_pct = (score / max_marks) if max_marks > 0 else 0.0
-    xp_gained = int(score * 10)  # 10 XP per mark scored
-    
-    # Let's find or create a Leaderboard record for this user & topic
-    board_entry = db.query(Leaderboard).filter(
-        Leaderboard.user_id == user_id,
-        Leaderboard.topic == topic
-    ).first()
-    
-    if not board_entry:
-        board_entry = Leaderboard(
-            user_id=user_id,
-            topic=topic,
-            xp_points=0,
-            accuracy=0.0,
-            badges=[]
-        )
-        db.add(board_entry)
-        
-    # Update score stats
-    board_entry.xp_points += xp_gained
-    # Running average accuracy
-    board_entry.accuracy = (board_entry.accuracy + accuracy_pct) / 2.0 if board_entry.accuracy > 0 else accuracy_pct
-    
-    # Award badges
-    badges_list = list(board_entry.badges) if board_entry.badges else []
-    
-    if accuracy_pct >= 0.95 and "Perfect Score" not in badges_list:
-        badges_list.append("Perfect Score")
-    if board_entry.xp_points >= 500 and "XP Enthusiast" not in badges_list:
-        badges_list.append("XP Enthusiast")
-    if board_entry.xp_points >= 1000 and "Sage Master" not in badges_list:
-        badges_list.append("Sage Master")
-        
-    board_entry.badges = badges_list
-    board_entry.updated_at = datetime.datetime.utcnow()
-    db.commit()

@@ -207,17 +207,3 @@ class ExamAttemptOut(BaseModel):
 
     class Config:
         from_attributes = True
-
-# --- LEADERBOARD & GAMIFICATION ---
-class LeaderboardOut(BaseModel):
-    id: int
-    user_id: int
-    full_name: str
-    topic: str
-    xp_points: int
-    accuracy: float
-    speed_seconds: int
-    badges: Optional[List[str]] = None
-
-    class Config:
-        from_attributes = True

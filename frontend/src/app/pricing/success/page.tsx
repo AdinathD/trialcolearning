@@ -45,7 +45,7 @@ export default function PricingSuccessPage() {
             </div>
             <h2 className="text-3xl font-extrabold text-white" style={{ fontFamily: 'Outfit' }}>Payment Successful!</h2>
             <p className="text-slate-300 max-w-md mx-auto">
-              Welcome to ExamForge AI Pro. Your account has been upgraded and premium features are now unlocked.
+              Welcome to Colearning AI. Your account has been upgraded and premium features are now unlocked.
             </p>
             <p className="text-sm text-slate-500">Redirecting to your dashboard...</p>
           </>

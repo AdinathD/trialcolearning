@@ -47,7 +47,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={darkMode ? 'dark' : ''}>
       <head>
-        <title>ExamForge AI | Assessment Intelligence</title>
+        <title>Colearning AI | Assessment Intelligence</title>
         <meta name="description" content="AI-powered exams, manual assignments, submission tracking, mastery analytics, and diagnostic feedback for students and faculty." />
         <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>" />
         <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -57,7 +57,7 @@ export default function RootLayout({
           <div className="flex items-center space-x-2">
             <span className="text-2xl">⚡</span>
             <span className="text-xl font-bold tracking-wider bg-gradient-to-r from-blue-500 to-purple-500 bg-clip-text text-transparent" style={{ fontFamily: 'Outfit' }}>
-              EXAMFORGE AI
+              AI-COLEARNING
             </span>
             <span className="text-xs uppercase bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded font-mono font-semibold">
               AI-V2.5

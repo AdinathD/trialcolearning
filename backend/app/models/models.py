@@ -40,7 +40,6 @@ class User(Base):
     assignment_submissions = relationship("AssignmentSubmission", back_populates="student")
     attempts = relationship("ExamAttempt", back_populates="user")
     uploaded_files = relationship("UploadedFile", back_populates="owner")
-    leaderboard_entries = relationship("Leaderboard", back_populates="user")
     audit_logs = relationship("AuditLog", back_populates="user")
     
     classrooms_taught = relationship("Classroom", back_populates="teacher")
@@ -193,21 +192,6 @@ class AnswerSubmission(Base):
     # Relationships
     attempt = relationship("ExamAttempt", back_populates="answers")
     question = relationship("Question", back_populates="submissions")
-
-class Leaderboard(Base):
-    __tablename__ = "leaderboards"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    topic = Column(String(255), index=True, nullable=False, default="Global")
-    xp_points = Column(Integer, default=0)
-    accuracy = Column(Float, default=0.0)
-    speed_seconds = Column(Integer, default=0)
-    badges = Column(JSON, nullable=True)  # list of badges earned
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
-
-    # Relationships
-    user = relationship("User", back_populates="leaderboard_entries")
 
 class UploadedFile(Base):
     __tablename__ = "uploaded_files"
