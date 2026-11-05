@@ -62,6 +62,7 @@ class QuestionOut(QuestionBase):
 # --- CLASSROOM SCHEMAS ---
 class ClassroomBase(BaseModel):
     name: str
+    subject: str = "General"
 
 class ClassroomCreate(ClassroomBase):
     pass
@@ -72,6 +73,7 @@ class ClassroomOut(ClassroomBase):
     teacher_id: int
     created_at: datetime
     students: List[UserOut] = []
+    joined: bool = False
 
     class Config:
         from_attributes = True
@@ -116,6 +118,7 @@ class ExamGenerateRequest(BaseModel):
     language: str = "English"
     due_date: Optional[datetime] = None
     generation_context: Optional[str] = None
+    classroom_id: Optional[int] = None
 
 # --- MANUAL ASSIGNMENT SCHEMAS ---
 class AssignmentCreate(BaseModel):

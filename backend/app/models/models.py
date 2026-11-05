@@ -101,6 +101,7 @@ class Classroom(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False)
+    subject = Column(String(255), nullable=False, default="General")
     join_code = Column(String(255), unique=True, index=True, nullable=False)
     teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

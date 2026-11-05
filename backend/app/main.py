@@ -54,6 +54,15 @@ def seed_database():
         # Check and apply missing columns automatically (handles MySQL / Postgres / SQLite)
         from sqlalchemy import text, inspect
         inspector = inspect(engine)
+
+        # Add subject support to classrooms created by older versions.
+        classroom_cols = [c["name"] for c in inspector.get_columns("classrooms")]
+        if "subject" not in classroom_cols:
+            db.execute(text(
+                "ALTER TABLE classrooms ADD COLUMN subject VARCHAR(255) "
+                "NOT NULL DEFAULT 'General'"
+            ))
+            db.commit()
         
         # 1. Check exams table columns
         exam_cols = [c["name"] for c in inspector.get_columns("exams")]

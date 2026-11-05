@@ -12,6 +12,7 @@ from app.models.models import (
     ExamAttempt,
     Question,
     AnswerSubmission,
+    Classroom,
     User,
 )
 from app.api import deps
@@ -53,6 +54,7 @@ def _topic_mastery_scores(topic_value: Any) -> tuple[float, float]:
 
 @router.get("/student", response_model=Dict[str, Any])
 def get_student_analytics(
+    classroom_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_user)
 ):
@@ -60,14 +62,28 @@ def get_student_analytics(
     Computes analytics for the student's progress.
     """
     # 1. Basic stats
-    attempts = db.query(ExamAttempt).filter(
+    classroom = None
+    if classroom_id is not None:
+        classroom = db.query(Classroom).filter(Classroom.id == classroom_id).first()
+        if not classroom:
+            raise HTTPException(status_code=404, detail="Classroom not found")
+        if current_user not in classroom.students:
+            raise HTTPException(status_code=403, detail="You are not enrolled in this classroom")
+
+    attempts_query = db.query(ExamAttempt).join(Exam).filter(
         ExamAttempt.user_id == current_user.id,
         ExamAttempt.status.in_(["Submitted", "Completed", "Evaluated"])
-    ).all()
+    )
+    if classroom_id is not None:
+        attempts_query = attempts_query.filter(Exam.classroom_id == classroom_id)
+    attempts = attempts_query.all()
     total_attempts = len(attempts)
-    assignment_submissions = db.query(AssignmentSubmission).filter(
+    assignment_query = db.query(AssignmentSubmission).join(Assignment).filter(
         AssignmentSubmission.student_id == current_user.id
-    ).all()
+    )
+    if classroom_id is not None:
+        assignment_query = assignment_query.filter(Assignment.classroom_id == classroom_id)
+    assignment_submissions = assignment_query.all()
     
     if total_attempts == 0 and not assignment_submissions:
         return {
@@ -260,6 +276,8 @@ def get_student_analytics(
 
 @router.get("/teacher", response_model=Dict[str, Any])
 def get_teacher_analytics(
+    classroom_id: int | None = None,
+    student_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_teacher)
 ):
@@ -273,9 +291,24 @@ def get_teacher_analytics(
     import datetime as dt
     now = dt.datetime.utcnow()
     
-    exams = db.query(Exam).filter(Exam.created_by_id == current_user.id).all()
+    if current_user.role == "Admin":
+        exams_query = db.query(Exam)
+        assignments_query = db.query(Assignment)
+    else:
+        exams_query = db.query(Exam).filter(Exam.created_by_id == current_user.id)
+        assignments_query = db.query(Assignment).filter(Assignment.created_by_id == current_user.id)
+    if classroom_id is not None:
+        classroom = db.query(Classroom).filter(Classroom.id == classroom_id).first()
+        if not classroom:
+            raise HTTPException(status_code=404, detail="Classroom not found")
+        if current_user.role != "Admin" and classroom.teacher_id != current_user.id:
+            raise HTTPException(status_code=403, detail="You can only view your own classrooms")
+        exams_query = exams_query.filter(Exam.classroom_id == classroom_id)
+        assignments_query = assignments_query.filter(Assignment.classroom_id == classroom_id)
+
+    exams = exams_query.all()
     exam_ids = [e.id for e in exams]
-    assignments = db.query(Assignment).filter(Assignment.created_by_id == current_user.id).all()
+    assignments = assignments_query.all()
     assignment_ids = [assignment.id for assignment in assignments]
     
     total_exams = len(exams)
@@ -296,10 +329,33 @@ def get_teacher_analytics(
             "overdue_alerts": []
         }
         
-    attempts = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids)).all()
-    assignment_submissions = db.query(AssignmentSubmission).filter(
+    attempts_query = db.query(ExamAttempt).filter(ExamAttempt.exam_id.in_(exam_ids))
+    if student_id is not None:
+        student = db.query(User).filter(User.id == student_id, User.role == "Student").first()
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found")
+        allowed_classroom_ids = [
+            classroom.id
+            for classroom in db.query(Classroom).filter(
+                Classroom.teacher_id == current_user.id
+            ).all()
+        ]
+        if classroom_id is not None:
+            allowed_classroom_ids = [classroom_id]
+        if not any(student in classroom.students for classroom in db.query(Classroom).filter(
+            Classroom.id.in_(allowed_classroom_ids)
+        ).all()):
+            raise HTTPException(status_code=403, detail="Student is not in the selected classrooms")
+        attempts_query = attempts_query.filter(ExamAttempt.user_id == student_id)
+    attempts = attempts_query.all()
+    assignment_submissions_query = db.query(AssignmentSubmission).filter(
         AssignmentSubmission.assignment_id.in_(assignment_ids)
-    ).all() if assignment_ids else []
+    ) if assignment_ids else None
+    if assignment_submissions_query is not None and student_id is not None:
+        assignment_submissions_query = assignment_submissions_query.filter(
+            AssignmentSubmission.student_id == student_id
+        )
+    assignment_submissions = assignment_submissions_query.all() if assignment_submissions_query is not None else []
     submitted_attempts = [a for a in attempts if a.status in ["Submitted", "Completed", "Evaluated"]]
     completed_attempts = [a for a in attempts if a.status in ["Completed", "Evaluated"]]
     total_completed = len(completed_attempts)

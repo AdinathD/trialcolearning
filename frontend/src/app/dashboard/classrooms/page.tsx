@@ -13,6 +13,7 @@ export default function ClassroomsPage() {
 
   // Teacher specific state
   const [newClassName, setNewClassName] = useState('');
+  const [newSubject, setNewSubject] = useState('');
   const [creating, setCreating] = useState(false);
 
   // Student specific state
@@ -39,8 +40,12 @@ export default function ClassroomsPage() {
     if (!newClassName.trim()) return;
     setCreating(true);
     try {
-      await api.post('/classrooms', { name: newClassName });
+      await api.post('/classrooms', {
+        name: newClassName,
+        subject: newSubject.trim() || 'General',
+      });
       setNewClassName('');
+      setNewSubject('');
       fetchClassrooms();
       alert('Classroom created successfully!');
     } catch (err) {
@@ -91,6 +96,16 @@ export default function ClassroomsPage() {
               <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/10 rounded-full blur-2xl"></div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Create New Class</h3>
               <form onSubmit={handleCreateClassroom} className="space-y-4">
+                <div>
+                  <label className="block text-xs uppercase font-bold text-slate-400 mb-1">Subject</label>
+                  <input
+                    type="text"
+                    value={newSubject}
+                    onChange={(e) => setNewSubject(e.target.value)}
+                    placeholder="e.g. Mathematics"
+                    className="w-full px-3 py-2 text-sm border rounded bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
                 <div>
                   <label className="block text-xs uppercase font-bold text-slate-400 mb-1">Classroom Name</label>
                   <input
@@ -149,7 +164,7 @@ export default function ClassroomsPage() {
               <div className="text-6xl mb-4">🏫</div>
               <h3 className="text-xl font-bold text-slate-700 dark:text-slate-300 mb-2">No Classrooms Yet</h3>
               <p className="text-slate-500 max-w-sm mx-auto">
-                {role === 'Teacher' ? 'Create your first classroom to start assigning exams.' : 'Ask your teacher for a 6-digit Join Code.'}
+                {role === 'Teacher' ? 'Create your first classroom to start assigning exams.' : 'Choose a classroom below or use a 6-digit Join Code.'}
               </p>
             </div>
           ) : (
@@ -163,7 +178,10 @@ export default function ClassroomsPage() {
                   className="p-5 rounded-xl glass border border-slate-200 dark:border-slate-800 shadow-sm hover:border-blue-500/50 transition-colors flex flex-col"
                 >
                   <div className="flex justify-between items-start mb-4">
-                    <h4 className="text-lg font-bold text-slate-900 dark:text-white line-clamp-1">{cls.name}</h4>
+                    <div>
+                      <p className="text-xs uppercase tracking-wider font-bold text-blue-500 mb-1">{cls.subject}</p>
+                      <h4 className="text-lg font-bold text-slate-900 dark:text-white line-clamp-1">{cls.name}</h4>
+                    </div>
                     {role === 'Teacher' && (
                       <span className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded font-mono text-xs font-bold tracking-widest border border-slate-300 dark:border-slate-700 select-all cursor-pointer" title="Join Code">
                         {cls.join_code}
@@ -175,9 +193,25 @@ export default function ClassroomsPage() {
                     <span className="text-slate-500">
                       👨‍🎓 {role === 'Teacher' ? `${cls.students?.length || 0} Students Enrolled` : 'Enrolled'}
                     </span>
-                    <button className="text-blue-500 font-semibold hover:underline">
-                      View Details →
-                    </button>
+                    {role === 'Student' && !cls.joined ? (
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.post(`/classrooms/join?join_code=${cls.join_code}`);
+                            fetchClassrooms();
+                          } catch (err: any) {
+                            alert(err.response?.data?.detail || 'Failed to join classroom.');
+                          }
+                        }}
+                        className="text-purple-500 font-semibold hover:underline"
+                      >
+                        Join Class →
+                      </button>
+                    ) : (
+                      <span className="text-blue-500 font-semibold">
+                        {role === 'Student' ? 'Joined' : 'View Details →'}
+                      </span>
+                    )}
                   </div>
                 </motion.div>
               ))}

@@ -27,6 +27,7 @@ def create_classroom(
 
     new_classroom = Classroom(
         name=classroom_in.name,
+        subject=classroom_in.subject.strip() or "General",
         join_code=code,
         teacher_id=current_user.id
     )
@@ -42,9 +43,22 @@ def get_classrooms(
 ):
     if current_user.role == "Teacher" or current_user.role == "Admin":
         return db.query(Classroom).filter(Classroom.teacher_id == current_user.id).all()
-    else:
-        # For students, return classrooms they are enrolled in
-        return current_user.classrooms_enrolled
+
+    classrooms = db.query(Classroom).order_by(Classroom.subject, Classroom.name).all()
+    enrolled_ids = {classroom.id for classroom in current_user.classrooms_enrolled}
+    return [
+        {
+            "id": classroom.id,
+            "name": classroom.name,
+            "subject": classroom.subject,
+            "join_code": classroom.join_code,
+            "teacher_id": classroom.teacher_id,
+            "created_at": classroom.created_at,
+            "students": classroom.students,
+            "joined": classroom.id in enrolled_ids,
+        }
+        for classroom in classrooms
+    ]
 
 @router.post("/join")
 def join_classroom(

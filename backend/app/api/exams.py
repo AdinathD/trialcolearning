@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from app.database.session import get_db
-from app.models.models import Exam, Question, ExamAttempt, AnswerSubmission, User
+from app.models.models import Classroom, Exam, Question, ExamAttempt, AnswerSubmission, User
 from app.schemas.schemas import ExamCreate, ExamOut, ExamGenerateRequest, ExamSubmitRequest, ExamAttemptOut
 from app.ai.llm import (
     analyze_submission_mastery_ai,
@@ -22,6 +22,15 @@ from app.core.config import settings
 
 router = APIRouter(prefix="/exams", tags=["exams"])
 
+def _validate_classroom_access(classroom_id: Optional[int], db: Session, current_user: User) -> None:
+    if classroom_id is None:
+        return
+    classroom = db.query(Classroom).filter(Classroom.id == classroom_id).first()
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found")
+    if current_user.role != "Admin" and classroom.teacher_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only use your own classrooms")
+
 async def broadcast_score_update(exam_id: int, user_name: str, score: float, max_marks: float):
     await manager.broadcast_to_exam(exam_id, {
         "type": "score_update",
@@ -37,6 +46,7 @@ def generate_exam(
     current_user: User = Depends(deps.get_current_teacher)
 ):
     try:
+        _validate_classroom_access(req.classroom_id, db, current_user)
         # Call LLM logic
         ai_data = generate_exam_ai(req)
         
@@ -50,6 +60,7 @@ def generate_exam(
             duration=req.duration,
             max_marks=0.0,  # calculated later
             created_by_id=current_user.id,
+            classroom_id=req.classroom_id,
             status="Active",
             due_date=req.due_date
         )
@@ -97,6 +108,7 @@ def create_exam(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_teacher)
 ):
+    _validate_classroom_access(exam_in.classroom_id, db, current_user)
     db_exam = Exam(
         title=exam_in.title,
         description=exam_in.description,
@@ -111,6 +123,7 @@ def create_exam(
         status=exam_in.status,
         scheduled_at=exam_in.scheduled_at,
         due_date=exam_in.due_date,
+        classroom_id=exam_in.classroom_id,
         created_by_id=current_user.id
     )
     db.add(db_exam)
@@ -147,6 +160,7 @@ def list_exams(
     subject: Optional[str] = None,
     topic: Optional[str] = None,
     difficulty: Optional[str] = None,
+    classroom_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_user)
 ):
@@ -157,6 +171,16 @@ def list_exams(
         query = query.filter(Exam.topic == topic)
     if difficulty:
         query = query.filter(Exam.difficulty == difficulty)
+
+    if classroom_id is not None:
+        classroom = db.query(Classroom).filter(Classroom.id == classroom_id).first()
+        if not classroom:
+            raise HTTPException(status_code=404, detail="Classroom not found")
+        if current_user.role == "Student" and current_user not in classroom.students:
+            raise HTTPException(status_code=403, detail="You are not enrolled in this classroom")
+        if current_user.role == "Teacher" and classroom.teacher_id != current_user.id:
+            raise HTTPException(status_code=403, detail="You can only view your own classrooms")
+        query = query.filter(Exam.classroom_id == classroom_id)
     
     # Hide drafts for Students
     if current_user.role == "Student":

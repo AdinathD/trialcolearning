@@ -105,7 +105,10 @@ def list_uploaded_files(
     """
     Lists metadata of files uploaded by the user or visible to the platform.
     """
-    files = db.query(UploadedFile).all()
+    query = db.query(UploadedFile)
+    if current_user.role != "Admin":
+        query = query.filter(UploadedFile.owner_id == current_user.id)
+    files = query.order_by(UploadedFile.created_at.desc()).all()
     return [
         {
             "id": f.id,
@@ -126,6 +129,7 @@ def generate_exam_from_document(
     num_questions: int = Form(5),
     duration: int = Form(30),
     question_types_raw: str = Form("MCQ"),  # Comma separated, e.g. "MCQ,Theory"
+    classroom_id: Optional[int] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_teacher)
 ):
@@ -137,6 +141,8 @@ def generate_exam_from_document(
     uploaded_file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
     if not uploaded_file:
         raise HTTPException(status_code=404, detail="Indexed file not found.")
+    if current_user.role != "Admin" and uploaded_file.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only use your own uploaded materials.")
 
     # 2. Retrieve top matching chunks from index
     index = get_vector_index()
@@ -174,6 +180,7 @@ def generate_exam_from_document(
         question_types=q_types,
         duration=duration,
         generation_context=context_instruction,
+        classroom_id=classroom_id,
     )
     
     try:

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../services/api';
@@ -18,9 +18,11 @@ export default function DashboardPage() {
   const [assignmentSubmissions, setAssignmentSubmissions] = useState<any[]>([]);
   const [facultyAssignmentSubmissions, setFacultyAssignmentSubmissions] = useState<any[]>([]);
   const [selectedAssignment, setSelectedAssignment] = useState<any>(null);
+  const [expandedAssignmentSubmissions, setExpandedAssignmentSubmissions] = useState<Set<number>>(new Set());
   const [assignmentAnswer, setAssignmentAnswer] = useState('');
   const [assignmentSubmitting, setAssignmentSubmitting] = useState(false);
   const [assignmentCreating, setAssignmentCreating] = useState(false);
+  const [rerunningAssignmentSubmissionId, setRerunningAssignmentSubmissionId] = useState<number | null>(null);
   const [assignmentTitle, setAssignmentTitle] = useState('');
   const [assignmentInstructions, setAssignmentInstructions] = useState('');
   const [assignmentReferenceAnswer, setAssignmentReferenceAnswer] = useState('');
@@ -56,6 +58,10 @@ export default function DashboardPage() {
   const [evaluatingAttemptId, setEvaluatingAttemptId] = useState<number | null>(null);
   const [activeFacultySection, setActiveFacultySection] = useState('overview');
   const [activeStudentSection, setActiveStudentSection] = useState('overview');
+  const [classrooms, setClassrooms] = useState<any[]>([]);
+  const [selectedClassroomId, setSelectedClassroomId] = useState('');
+  const [selectedStudentId, setSelectedStudentId] = useState('');
+  const classroomsInitialized = useRef(false);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -63,6 +69,7 @@ export default function DashboardPage() {
       return;
     }
 
+    fetchClassrooms();
     fetchExams();
     if (user?.role === 'Student') {
       fetchStudentAnalytics();
@@ -82,11 +89,49 @@ export default function DashboardPage() {
       }
     }, 30000);
     return () => window.clearInterval(refreshTimer);
-  }, [isAuthenticated, user?.role, router]);
+  }, [isAuthenticated, user?.role, router, selectedClassroomId, selectedStudentId]);
+
+  const queryParams = new URLSearchParams();
+  if (selectedClassroomId) queryParams.set('classroom_id', selectedClassroomId);
+  if (selectedStudentId && user?.role !== 'Student') {
+    queryParams.set('student_id', selectedStudentId);
+  }
+  const dashboardQuery = queryParams.toString()
+    ? `?${queryParams.toString()}`
+    : '';
+  const classroomQuery = selectedClassroomId
+    ? `?classroom_id=${selectedClassroomId}`
+    : '';
+
+  const fetchClassrooms = async () => {
+    try {
+      const res = await api.get('/classrooms');
+      setClassrooms(res.data);
+      if (!classroomsInitialized.current) {
+        const firstClassroom = user?.role === 'Student'
+          ? res.data.find((classroom: any) => classroom.joined)
+          : res.data[0];
+        if (firstClassroom) {
+          setSelectedClassroomId(String(firstClassroom.id));
+        }
+        classroomsInitialized.current = true;
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const classroomStudents = Array.from(
+    new Map(
+      classrooms
+        .flatMap((classroom) => classroom.students || [])
+        .map((student) => [student.id, student])
+    ).values()
+  );
 
   const fetchExams = async () => {
     try {
-      const res = await api.get('/exams');
+      const res = await api.get(`/exams${classroomQuery}`);
       setExams(res.data);
     } catch (err) {
       console.error(err);
@@ -95,7 +140,7 @@ export default function DashboardPage() {
 
   const fetchStudentAnalytics = async () => {
     try {
-      const res = await api.get('/analytics/student');
+      const res = await api.get(`/analytics/student${classroomQuery}`);
       setStudentAnalytics(res.data);
     } catch (err) {
       console.error(err);
@@ -104,7 +149,7 @@ export default function DashboardPage() {
 
   const fetchTeacherAnalytics = async () => {
     try {
-      const res = await api.get('/analytics/teacher');
+      const res = await api.get(`/analytics/teacher${dashboardQuery}`);
       setTeacherAnalytics(res.data);
     } catch (err) {
       console.error(err);
@@ -125,7 +170,7 @@ export default function DashboardPage() {
 
   const fetchAssignments = async () => {
     try {
-      const res = await api.get('/assignments');
+      const res = await api.get(`/assignments${classroomQuery}`);
       setAssignments(res.data);
       if (user?.role === 'Student') {
         const submissionsRes = await api.get('/assignments/student/submissions');
@@ -152,6 +197,7 @@ export default function DashboardPage() {
         max_marks: assignmentMarks,
         due_date: assignmentDueDate ? new Date(assignmentDueDate).toISOString() : null,
         status: 'Published',
+        classroom_id: selectedClassroomId ? Number(selectedClassroomId) : null,
       });
       setAssignmentTitle('');
       setAssignmentInstructions('');
@@ -185,6 +231,31 @@ export default function DashboardPage() {
     }
   };
 
+  const toggleAssignmentSubmission = (submissionId: number) => {
+    setExpandedAssignmentSubmissions((current) => {
+      const next = new Set(current);
+      if (next.has(submissionId)) {
+        next.delete(submissionId);
+      } else {
+        next.add(submissionId);
+      }
+      return next;
+    });
+  };
+
+  const handleRerunAssignmentEvaluation = async (submission: any) => {
+    setRerunningAssignmentSubmissionId(submission.id);
+    try {
+      await api.post(`/assignments/${submission.assignment_id}/submissions/${submission.id}/rerun`);
+      await Promise.all([fetchAssignments(), fetchTeacherAnalytics()]);
+      alert('Assignment evaluation re-run successfully. Analytics have been updated.');
+    } catch (err: any) {
+      alert(err.response?.data?.detail || 'Could not re-run assignment evaluation.');
+    } finally {
+      setRerunningAssignmentSubmissionId(null);
+    }
+  };
+
   const handleGenerateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
@@ -202,6 +273,7 @@ export default function DashboardPage() {
       if (dueDate) {
         payload.due_date = new Date(dueDate).toISOString();
       }
+      payload.classroom_id = selectedClassroomId ? Number(selectedClassroomId) : null;
 
       const res = await api.post('/exams/generate', payload);
       // Refresh
@@ -293,6 +365,9 @@ export default function DashboardPage() {
     formData.append('num_questions', numQuestions.toString());
     formData.append('duration', duration.toString());
     formData.append('question_types_raw', questionTypes.join(','));
+    if (selectedClassroomId) {
+      formData.append('classroom_id', selectedClassroomId);
+    }
 
     try {
       const res = await api.post('/rag/generate-exam', formData, {
@@ -346,6 +421,60 @@ export default function DashboardPage() {
         </button>
       </div>
 
+      <div className="mb-8 p-4 rounded-xl glass border border-purple-500/30 flex flex-col md:flex-row md:items-center gap-3">
+        <label htmlFor="active-classroom" className="text-sm font-bold text-slate-600 dark:text-slate-300">
+          Current classroom
+        </label>
+        <select
+          id="active-classroom"
+          value={selectedClassroomId}
+          onChange={(e) => {
+            setSelectedClassroomId(e.target.value);
+            setSelectedStudentId('');
+          }}
+          className="flex-1 max-w-xl px-3 py-2 rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+        >
+          <option value="">
+            {user?.role === 'Student' ? 'All joined classrooms' : 'All my classrooms'}
+          </option>
+          {classrooms
+            .filter((classroom) => user?.role !== 'Student' || classroom.joined)
+            .map((classroom) => (
+              <option key={classroom.id} value={classroom.id}>
+                {classroom.subject} · {classroom.name}
+              </option>
+            ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => router.push('/dashboard/classrooms')}
+          className="text-sm font-bold text-purple-600 dark:text-purple-300 hover:underline"
+        >
+          Manage classrooms
+        </button>
+        {user?.role !== 'Student' && (
+          <select
+            value={selectedStudentId}
+            onChange={(e) => setSelectedStudentId(e.target.value)}
+            className="flex-1 max-w-xl px-3 py-2 rounded border bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+            aria-label="Filter analytics by student"
+          >
+            <option value="">All students</option>
+            {classroomStudents
+              .filter((student: any) =>
+                !selectedClassroomId ||
+                classrooms.find((classroom) => String(classroom.id) === selectedClassroomId)
+                  ?.students?.some((member: any) => member.id === student.id)
+              )
+              .map((student: any) => (
+                <option key={student.id} value={student.id}>
+                  {student.full_name} ({student.email})
+                </option>
+              ))}
+          </select>
+        )}
+      </div>
+
       {/* STUDENT DASHBOARD PANEL */}
       {user?.role === 'Student' && (
         <div className="space-y-8">
@@ -370,6 +499,13 @@ export default function DashboardPage() {
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/classrooms')}
+              className="px-4 py-2 rounded-lg text-sm font-bold text-purple-600 dark:text-purple-300 hover:bg-purple-500/10 transition-colors"
+            >
+              Classrooms
+            </button>
           </nav>
 
           {/* Top Cards row */}
@@ -699,9 +835,21 @@ export default function DashboardPage() {
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-300 line-clamp-3">{assignment.instructions}</p>
                     {submission ? (
-                      <div className="text-xs space-y-1">
+                      <div className="text-xs space-y-2">
                         <div className="font-bold text-blue-400">{submission.score} / {assignment.max_marks} marks · {submission.concept_understanding_pct}% concept understanding</div>
-                        <div className="text-slate-600 dark:text-slate-300">{submission.feedback}</div>
+                        <button
+                          type="button"
+                          onClick={() => toggleAssignmentSubmission(submission.id)}
+                          className="text-left text-blue-600 dark:text-blue-400 font-bold hover:underline"
+                        >
+                          {expandedAssignmentSubmissions.has(submission.id) ? 'Hide submitted answer' : 'View submitted answer'}
+                        </button>
+                        {expandedAssignmentSubmissions.has(submission.id) && (
+                          <div className="rounded-lg bg-slate-100 dark:bg-slate-800/80 p-3 text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words">
+                            {submission.answer_text}
+                          </div>
+                        )}
+                        {submission.feedback && <div className="text-slate-600 dark:text-slate-300">{submission.feedback}</div>}
                         {submission.diagnostic_feedback?.targeted_feedback && <div className="text-purple-400">Improvement: {submission.diagnostic_feedback.targeted_feedback}</div>}
                       </div>
                     ) : (
@@ -798,6 +946,13 @@ export default function DashboardPage() {
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/classrooms')}
+              className="px-4 py-2 rounded-lg text-sm font-bold text-purple-600 dark:text-purple-300 hover:bg-purple-500/10 transition-colors"
+            >
+              Classrooms
+            </button>
           </nav>
 
           {/* Top row cards */}
@@ -889,11 +1044,39 @@ export default function DashboardPage() {
                           </div>
                           <div className="text-sm font-bold text-blue-400">{submission.score} / {assignment?.max_marks || 100} · {submission.concept_understanding_pct}% understanding</div>
                         </div>
-                        <p className="text-xs text-slate-300 mt-2 whitespace-pre-wrap line-clamp-3">{submission.answer_text}</p>
+                        <button
+                          type="button"
+                          onClick={() => toggleAssignmentSubmission(submission.id)}
+                          className="w-full text-left text-xs text-slate-300 mt-2 p-3 rounded border border-slate-700 hover:border-blue-500 hover:bg-slate-800/60 transition-colors"
+                        >
+                          <span className="block text-blue-300 font-bold">
+                            {expandedAssignmentSubmissions.has(submission.id) ? 'Hide submitted answer' : 'View submitted answer'}
+                          </span>
+                        </button>
+                        {expandedAssignmentSubmissions.has(submission.id) && (
+                          <div className="text-xs text-slate-300 mt-2 p-3 rounded bg-slate-800/60 whitespace-pre-wrap break-words">
+                            {submission.answer_text}
+                          </div>
+                        )}
                         <p className="text-xs text-purple-300 mt-2">{submission.feedback}</p>
                         {submission.diagnostic_feedback?.learning_gaps?.length > 0 && (
                           <div className="text-xs text-yellow-300 mt-1">
                             Learning gaps: {submission.diagnostic_feedback.learning_gaps.map((gap: any) => gap.topic).join(', ')}
+                          </div>
+                        )}
+                        {(submission.evaluation_metadata?.answer_evaluation?.provisional === true ||
+                          submission.evaluation_metadata?.mastery_analysis?.provisional === true) && (
+                          <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+                            <span className="text-xs text-amber-300">
+                              AI was unavailable; this is a provisional evaluation.
+                            </span>
+                            <button
+                              onClick={() => handleRerunAssignmentEvaluation(submission)}
+                              disabled={rerunningAssignmentSubmissionId === submission.id}
+                              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded text-xs font-bold"
+                            >
+                              {rerunningAssignmentSubmissionId === submission.id ? 'Re-running...' : 'Re-run Evaluation'}
+                            </button>
                           </div>
                         )}
                       </div>

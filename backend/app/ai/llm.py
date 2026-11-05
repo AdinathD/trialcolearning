@@ -150,9 +150,45 @@ def generate_exam_ai(req: ExamGenerateRequest) -> Dict[str, Any]:
             provider_error = str(e)
             logger.error(f"Gemini generation failed: {e}. Falling back to default or mock.")
             
-    # Try OpenAI if selected/available
+    # Try Groq after Gemini fails or is not configured. Groq exposes an
+    # OpenAI-compatible API, so the existing SDK can be reused.
+    if settings.GROQ_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "groq"
+        or (
+            settings.DEFAULT_LLM_PROVIDER == "gemini"
+            and (provider_error is not None or not settings.GEMINI_API_KEY)
+        )
+    ):
+        try:
+            logger.info("Generating using Groq Client...")
+            import openai
+
+            client = openai.OpenAI(
+                api_key=settings.GROQ_API_KEY,
+                base_url="https://api.groq.com/openai/v1",
+            )
+            response = client.chat.completions.create(
+                model=settings.GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": "You are a senior university professor and examiner. Generate high-quality exams matching the requested schema. Return JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.7,
+            )
+            data = json.loads(response.choices[0].message.content)
+            return _normalize_exam_payload(data, req)
+        except Exception as e:
+            provider_error = str(e)
+            logger.error(f"Groq generation failed: {e}.")
+
+    # Try OpenAI last in the hosted-model fallback chain.
     if settings.OPENAI_API_KEY and (
-        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None or not settings.GEMINI_API_KEY
+        settings.DEFAULT_LLM_PROVIDER == "openai"
+        or (
+            settings.DEFAULT_LLM_PROVIDER in ["gemini", "groq"]
+            and provider_error is not None
+        )
     ):
         try:
             logger.info("Generating using OpenAI Client...")
@@ -224,8 +260,43 @@ def evaluate_subjective_answer_ai(question_text: str, model_answer: str, student
             provider_error = str(e)
             logger.error(f"Gemini subjective evaluation failed: {e}")
 
+    if settings.GROQ_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "groq"
+        or (
+            settings.DEFAULT_LLM_PROVIDER == "gemini"
+            and (provider_error is not None or not settings.GEMINI_API_KEY)
+        )
+    ):
+        try:
+            import openai
+            client = openai.OpenAI(
+                api_key=settings.GROQ_API_KEY,
+                base_url="https://api.groq.com/openai/v1",
+            )
+            response = client.chat.completions.create(
+                model=settings.GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": "Evaluate the answer and return only JSON matching the requested fields."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+            result = EvaluationResult.model_validate_json(response.choices[0].message.content)
+            return {
+                **result.model_dump(),
+                "evaluation_metadata": _evaluation_metadata("groq", settings.GROQ_MODEL),
+            }
+        except Exception as e:
+            provider_error = str(e)
+            logger.error(f"Groq subjective evaluation failed: {e}")
+
     if settings.OPENAI_API_KEY and (
-        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None
+        settings.DEFAULT_LLM_PROVIDER == "openai"
+        or (
+            settings.DEFAULT_LLM_PROVIDER in ["gemini", "groq"]
+            and provider_error is not None
+        )
     ):
         try:
             import openai
@@ -433,8 +504,45 @@ def analyze_submission_mastery_ai(
             provider_error = str(e)
             logger.error(f"Gemini mastery analysis failed: {e}")
 
+    if settings.GROQ_API_KEY and (
+        settings.DEFAULT_LLM_PROVIDER == "groq"
+        or (
+            settings.DEFAULT_LLM_PROVIDER == "gemini"
+            and (provider_error is not None or not settings.GEMINI_API_KEY)
+        )
+    ):
+        try:
+            import openai
+            client = openai.OpenAI(
+                api_key=settings.GROQ_API_KEY,
+                base_url="https://api.groq.com/openai/v1",
+            )
+            response = client.chat.completions.create(
+                model=settings.GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": "Analyze the submission and return only JSON matching the requested schema."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+            result = MasteryAnalysisResult.model_validate_json(
+                response.choices[0].message.content
+            )
+            return {
+                **_mastery_result_payload(result),
+                "evaluation_metadata": _evaluation_metadata("groq", settings.GROQ_MODEL),
+            }
+        except Exception as e:
+            provider_error = str(e)
+            logger.error(f"Groq mastery analysis failed: {e}")
+
     if settings.OPENAI_API_KEY and (
-        settings.DEFAULT_LLM_PROVIDER == "openai" or provider_error is not None
+        settings.DEFAULT_LLM_PROVIDER == "openai"
+        or (
+            settings.DEFAULT_LLM_PROVIDER in ["gemini", "groq"]
+            and provider_error is not None
+        )
     ):
         try:
             import openai
